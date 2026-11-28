@@ -32,9 +32,39 @@ fn is_within(child: &Path, parent: &Path) -> bool {
     norm(child).starts_with(norm(parent))
 }
 
+/// Full long-form path (no 8.3 short names like `JOHNSM~1`). `\\?\C:\...` from canonicalize
+/// becomes `C:\...`; network paths and missing paths stay as given.
+pub fn long_path(p: &Path) -> PathBuf {
+    match std::fs::canonicalize(p) {
+        Ok(c) => {
+            let s = c.to_string_lossy();
+            match s.strip_prefix(r"\\?\") {
+                Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+                Some(_) => p.to_path_buf(),
+                None => c,
+            }
+        }
+        Err(_) => p.to_path_buf(),
+    }
+}
+
+/// Each path plus its long form when that differs, so a rule path, an env var in short
+/// 8.3 form and a whitelist entry typed by the user are all compared like with like.
+fn with_long_forms(list: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut out = Vec::with_capacity(list.len());
+    for p in list {
+        let long = long_path(&p);
+        if norm(&long) != norm(&p) {
+            out.push(long);
+        }
+        out.push(p);
+    }
+    out
+}
+
 impl SafetyGuard {
     pub fn new(personal: Vec<PathBuf>, critical: Vec<PathBuf>, whitelist: Vec<PathBuf>) -> Self {
-        Self { personal, critical, whitelist }
+        Self { personal: with_long_forms(personal), critical: with_long_forms(critical), whitelist: with_long_forms(whitelist) }
     }
 
     /// Guard built from the real user's folders.
@@ -85,7 +115,7 @@ impl SafetyGuard {
             critical.push(PathBuf::from(format!("{letter}:\\")));
         }
         critical.push(PathBuf::from("/"));
-        Self { personal, critical, whitelist }
+        Self::new(personal, critical, whitelist)
     }
 
     pub fn is_whitelisted(&self, path: &Path) -> bool {

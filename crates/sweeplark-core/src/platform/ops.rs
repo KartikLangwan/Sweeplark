@@ -102,7 +102,7 @@ fn ok(out: Output, what: &str) -> Result<String> {
 /// Decode command output that may be UTF-16 (with BOM) or UTF-8/ANSI.
 pub fn decode_output(bytes: &[u8]) -> String {
     if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
-        let wide: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let wide: Vec<u16> = bytes[2..].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
         String::from_utf16_lossy(&wide)
     } else {
         String::from_utf8_lossy(bytes).into_owned()

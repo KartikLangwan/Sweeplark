@@ -270,24 +270,8 @@ fn resolve_bases(target: &Target, ctx: &ScanContext) -> Vec<PathBuf> {
     candidates
         .into_iter()
         .filter(|p| std::fs::symlink_metadata(p).map(|m| m.is_dir() && !m.file_type().is_symlink()).unwrap_or(false))
-        .map(|p| long_path(&p))
+        .map(|p| crate::safety::long_path(&p))
         .collect()
-}
-
-/// Full long-form path (no 8.3 short names like `JOHNSM~1`), so the safety guard compares
-/// like with like. `\\?\C:\...` from canonicalize becomes `C:\...`; network paths stay as given.
-fn long_path(p: &Path) -> PathBuf {
-    match std::fs::canonicalize(p) {
-        Ok(c) => {
-            let s = c.to_string_lossy();
-            match s.strip_prefix(r"\\?\") {
-                Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
-                Some(_) => p.to_path_buf(),
-                None => c,
-            }
-        }
-        Err(_) => p.to_path_buf(),
-    }
 }
 
 /// No folder between `base` and `file` may be a link or junction (it could have been
@@ -773,11 +757,13 @@ mod tests {
             }
         }
 
+        /// Writes a file and returns its full long-form path (what the scan reports on
+        /// Windows, where the temp folder is often given in 8.3 short form).
         fn write(&self, rel: &str, bytes: usize) -> PathBuf {
             let p = self.root().join(rel);
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(&p, vec![b'x'; bytes]).unwrap();
-            p
+            crate::safety::long_path(&p)
         }
     }
 
