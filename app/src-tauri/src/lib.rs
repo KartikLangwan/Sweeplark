@@ -166,6 +166,8 @@ fn create_main(app: &AppHandle) {
         Ok(w) => {
             let _ = w.show();
             let _ = w.set_focus();
+            // Also checked by the release smoke test.
+            sweeplark_core::log::info("window opened");
         }
         Err(e) => {
             sweeplark_core::log::error(&format!("could not create the window: {e}"));
@@ -256,9 +258,25 @@ pub fn run() {
     std::panic::set_hook(Box::new(move |info| {
         sweeplark_core::log::error(&format!("crash: {info}"));
         default_hook(info);
+        // A crash on the main thread ends the app: say so instead of vanishing. (Background
+        // jobs only fail on their own and report the error to the window.)
+        if std::thread::current().name() == Some("main") {
+            sweeplark_core::platform::system::message_box(
+                "Sweeplark",
+                &format!("Sweeplark ran into a problem and has to close:\n{info}\n\nThe details are in the log file."),
+            );
+        }
     }));
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app, None)))
+        // A second start hands over to the running copy (often the one in the tray), and
+        // opens the page it asked for ("--page=clean"), if any.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let page = args
+                .iter()
+                .find_map(|a| a.strip_prefix("--page="))
+                .filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase()));
+            show_main(app, page)
+        }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::Builder::new().args(["--background"]).build())
         .setup(move |app| {

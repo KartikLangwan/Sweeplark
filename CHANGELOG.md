@@ -4,6 +4,15 @@
 
 **Faster, lighter, safer.** A full audit of 1.4.0 with every finding fixed.
 
+Hotfix (new downloads of 1.4.1)
+- **Sweeplark opens again.** Opening the window from the tray, from the Start menu while Sweeplark already ran in the background, or after closing the window could freeze the app. The window now always opens.
+- If Sweeplark can't start, it says why (and writes it to the log) instead of disappearing.
+- A problem in one background task no longer closes the whole app.
+- The WebView2 message only appears when the window really can't be shown.
+- Faster start: live-stats sensors are read only when first needed.
+- Messages and approvals load without making the window wait.
+- Every release is now started on a real Windows PC before it is published, to check that the window opens.
+
 New
 - **Apps page:** uninstall programs with their own uninstaller, then remove the folders they leave behind (to the Recycle Bin). Shows app updates from winget, one by one or all at once.
 - **Duplicate finder** in Storage: finds files with exactly the same content (not just the same name). The oldest copy is kept, and at least one copy of every file always stays.

@@ -49,6 +49,29 @@ jobs:
       - name: Build
         working-directory: app
         run: npx tauri build
+      - name: Smoke test (starts in the tray, then a second start opens the window)
+        shell: pwsh
+        run: |
+          $env:SWEEPLARK_HOME = Join-Path $env:RUNNER_TEMP "sweeplark-smoke"
+          $exe = Resolve-Path "target/release/Sweeplark.exe"
+          $log = Join-Path $env:SWEEPLARK_HOME "data/logs/sweeplark.log"
+          $p = Start-Process $exe -ArgumentList "--background" -PassThru
+          Start-Sleep -Seconds 10
+          if ($p.HasExited) { throw "Sweeplark closed right after starting (exit code $($p.ExitCode))" }
+          # The same path a user takes: the copy in the tray must open its window.
+          Start-Process $exe | Out-Null
+          $ok = $false
+          for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 1
+            if ((Test-Path $log) -and (Select-String -Path $log -Pattern "window opened" -Quiet)) { $ok = $true; break }
+          }
+          Start-Sleep -Seconds 3
+          $alive = -not $p.HasExited
+          Get-Content $log -ErrorAction SilentlyContinue
+          Get-Process -Name Sweeplark -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not $ok) { throw "The window did not open" }
+          if (-not $alive) { throw "Sweeplark closed after opening its window" }
+          if (Select-String -Path $log -Pattern " ERROR " -Quiet) { throw "Errors in the log" }
       - name: Collect files
         shell: pwsh
         run: |
