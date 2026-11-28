@@ -313,24 +313,30 @@ pub struct Inbox {
     pending_approvals: usize,
 }
 
+// Database reads/writes run off the main thread: a write can wait (busy timeout) while the
+// background agent writes, and the window must never freeze for that.
 #[tauri::command]
-pub fn inbox_list(state: State<'_, AppState>) -> CmdResult<Inbox> {
-    let store = state.store.lock().map_err(err)?;
-    Ok(Inbox {
-        messages: store.messages(100).map_err(err)?,
-        unread: store.unread_count().map_err(err)?,
-        pending_approvals: store.pending_approvals().map_err(err)?.len(),
+pub async fn inbox_list(app: AppHandle) -> CmdResult<Inbox> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let store = state.store.lock().map_err(err)?;
+        Ok(Inbox {
+            messages: store.messages(100).map_err(err)?,
+            unread: store.unread_count().map_err(err)?,
+            pending_approvals: store.pending_approvals().map_err(err)?.len(),
+        })
     })
+    .await
 }
 
 #[tauri::command]
-pub fn inbox_read(state: State<'_, AppState>, id: Option<i64>) -> CmdResult<()> {
-    state.store.lock().map_err(err)?.mark_read(id).map_err(err)
+pub async fn inbox_read(app: AppHandle, id: Option<i64>) -> CmdResult<()> {
+    blocking(move || app.state::<AppState>().store.lock().map_err(err)?.mark_read(id).map_err(err)).await
 }
 
 #[tauri::command]
-pub fn approvals_list(state: State<'_, AppState>) -> CmdResult<Vec<Approval>> {
-    state.store.lock().map_err(err)?.pending_approvals().map_err(err)
+pub async fn approvals_list(app: AppHandle) -> CmdResult<Vec<Approval>> {
+    blocking(move || app.state::<AppState>().store.lock().map_err(err)?.pending_approvals().map_err(err)).await
 }
 
 #[tauri::command]

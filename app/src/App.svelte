@@ -40,17 +40,18 @@
   ]);
 
   onMount(() => {
-    api.appInfo().then((i) => (ui.info = i));
-    api.settings().then((s) => (ui.settings = s));
+    // A failing call must not leave an unhandled error behind; each part works on its own.
+    api.appInfo().then((i) => (ui.info = i)).catch(() => {});
+    api.settings().then((s) => (ui.settings = s)).catch(() => {});
     api.pendingPage().then((p) => { if (p) go(p as Page); }).catch(() => {});
-    refreshInbox();
+    refreshInbox().catch(() => {});
     listenJobs();
     const unsubs: Promise<() => void>[] = [
       on<string>("navigate", (p) => go(p as Page)),
-      on("inbox-changed", () => refreshInbox()),
-      on("settings-changed", () => api.settings().then((s) => (ui.settings = s))),
+      on("inbox-changed", () => { refreshInbox().catch(() => {}); }),
+      on("settings-changed", () => { api.settings().then((s) => (ui.settings = s)).catch(() => {}); }),
     ];
-    const timer = setInterval(refreshInbox, 60000);
+    const timer = setInterval(() => refreshInbox().catch(() => {}), 60000);
     return () => { clearInterval(timer); unsubs.forEach((u) => u.then((f) => f())); };
   });
 
