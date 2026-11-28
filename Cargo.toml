@@ -22,4 +22,5 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
+# No `panic = "abort"`: a bug in one background job must not take the whole app (and the tray)
+# down with it; with unwinding only that job fails and the error reaches the window.

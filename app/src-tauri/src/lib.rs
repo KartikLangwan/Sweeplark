@@ -11,7 +11,7 @@ mod pc;
 mod tray;
 
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use sweeplark_core::agent::store::AgentStore;
@@ -37,10 +37,10 @@ pub struct AppState {
     pub ai: AiEngine,
     pub update: Mutex<Option<sweeplark_core::update::UpdateInfo>>,
     pub tweaks: sweeplark_core::tweaks::TweakSet,
-    pub monitor: Mutex<sweeplark_core::monitor::Monitor>,
+    pub monitor: LazyMonitor,
     /// Boost, Game mode and RAM guard have their own monitor: their slow steps (GPU sampling,
     /// memory cleanup) never make the live stats or the tray wait.
-    pub boost_monitor: Mutex<sweeplark_core::monitor::Monitor>,
+    pub boost_monitor: LazyMonitor,
     /// PC facts for tweak conditions, read once.
     pub tweak_ctx: Mutex<Option<sweeplark_core::tweaks::TweakContext>>,
     /// A restore point was made (or tried) in this session.
@@ -49,6 +49,37 @@ pub struct AppState {
     pub pending_page: Mutex<Option<String>>,
     pub game: Mutex<game::GameState>,
     pub last_uninstalled: Mutex<Option<sweeplark_core::apps::InstalledApp>>,
+}
+
+/// A live-stats monitor made on first use. Making one opens performance counters and the
+/// NVIDIA library, which can take seconds: that must not happen on the main thread while the
+/// app starts (the window would appear late, or the start would look like it failed).
+#[derive(Default)]
+pub struct LazyMonitor(Mutex<Option<sweeplark_core::monitor::Monitor>>);
+
+pub struct MonitorGuard<'a>(std::sync::MutexGuard<'a, Option<sweeplark_core::monitor::Monitor>>);
+
+impl LazyMonitor {
+    pub fn lock(&self) -> Result<MonitorGuard<'_>, &'static str> {
+        let mut g = self.0.lock().map_err(|_| "monitor unavailable")?;
+        if g.is_none() {
+            *g = Some(sweeplark_core::monitor::Monitor::new());
+        }
+        Ok(MonitorGuard(g))
+    }
+}
+
+impl std::ops::Deref for MonitorGuard<'_> {
+    type Target = sweeplark_core::monitor::Monitor;
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("made in lock()")
+    }
+}
+
+impl std::ops::DerefMut for MonitorGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_mut().expect("made in lock()")
+    }
 }
 
 impl AppState {
@@ -78,8 +109,8 @@ impl AppState {
             last_plan: Mutex::new(None),
             update: Mutex::new(None),
             tweaks: sweeplark_core::tweaks::TweakSet::builtin(),
-            monitor: Mutex::new(sweeplark_core::monitor::Monitor::new()),
-            boost_monitor: Mutex::new(sweeplark_core::monitor::Monitor::new()),
+            monitor: LazyMonitor::default(),
+            boost_monitor: LazyMonitor::default(),
             tweak_ctx: Mutex::new(None),
             restore_point_done: AtomicBool::new(false),
             pending_page: Mutex::new(None),
@@ -89,7 +120,14 @@ impl AppState {
     }
 }
 
+/// The window is being created right now (a second click must not make a second one).
+static CREATING: AtomicBool = AtomicBool::new(false);
+
 /// Show the window, creating it (and its WebView) if it was closed.
+///
+/// Creating a WebView2 window directly inside an event handler (tray click, tray menu,
+/// single-instance callback) deadlocks on Windows, so the window is always built on its own
+/// thread: the build is handed to the event loop, which creates it once it is free.
 pub fn show_main(app: &AppHandle, page: Option<&str>) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -100,23 +138,30 @@ pub fn show_main(app: &AppHandle, page: Option<&str>) {
         }
         return;
     }
-    let set_pending = |p: Option<&str>| {
-        if let Ok(mut g) = app.state::<AppState>().pending_page.lock() {
-            *g = p.map(str::to_string);
-        }
-    };
-    set_pending(page);
-    if !sweeplark_core::platform::system::webview2_installed() {
-        set_pending(None);
-        sweeplark_core::log::error("WebView2 runtime missing");
-        sweeplark_core::platform::system::message_box(
-            "Sweeplark",
-            "Sweeplark needs the Microsoft Edge WebView2 Runtime to show its window.\n\nIt will open the download page now. Install it, then open Sweeplark again.",
-        );
-        let _ = commands::open_url("https://developer.microsoft.com/microsoft-edge/webview2/".into());
+    if let Some(p) = page
+        && let Ok(mut g) = app.state::<AppState>().pending_page.lock()
+    {
+        *g = Some(p.to_string());
+    }
+    if CREATING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else { return };
+    let app = app.clone();
+    let spawned = std::thread::Builder::new().name("sweeplark-window".into()).spawn(move || {
+        create_main(&app);
+        CREATING.store(false, Ordering::SeqCst);
+    });
+    if spawned.is_err() {
+        CREATING.store(false, Ordering::SeqCst);
+        sweeplark_core::log::error("could not start the window thread");
+    }
+}
+
+fn create_main(app: &AppHandle) {
+    let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else {
+        sweeplark_core::log::error("window \"main\" missing from tauri.conf.json");
+        return;
+    };
     match WebviewWindowBuilder::from_config(app, &cfg).and_then(|b| b.build()) {
         Ok(w) => {
             let _ = w.show();
@@ -124,7 +169,20 @@ pub fn show_main(app: &AppHandle, page: Option<&str>) {
         }
         Err(e) => {
             sweeplark_core::log::error(&format!("could not create the window: {e}"));
-            sweeplark_core::platform::system::message_box("Sweeplark", &format!("Sweeplark could not open its window:\n{e}"));
+            if let Ok(mut g) = app.state::<AppState>().pending_page.lock() {
+                *g = None;
+            }
+            // Only blame WebView2 when the window really failed (the registry check alone
+            // can be wrong, and must never stop a working PC from opening the window).
+            if sweeplark_core::platform::system::webview2_installed() {
+                sweeplark_core::platform::system::message_box("Sweeplark", &format!("Sweeplark could not open its window:\n{e}"));
+            } else {
+                sweeplark_core::platform::system::message_box(
+                    "Sweeplark",
+                    "Sweeplark needs the Microsoft Edge WebView2 Runtime to show its window.\n\nIt will open the download page now. Install it, then open Sweeplark again.",
+                );
+                let _ = commands::open_url("https://developer.microsoft.com/microsoft-edge/webview2/".into());
+            }
         }
     }
 }
@@ -194,25 +252,41 @@ pub fn run() {
     }
     // "--page=clean" (set by "Restart as administrator") opens that page.
     let start_page = std::env::args().find_map(|a| a.strip_prefix("--page=").map(str::to_string));
-    std::panic::set_hook(Box::new(|info| {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
         sweeplark_core::log::error(&format!("crash: {info}"));
+        default_hook(info);
     }));
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app, None)))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::Builder::new().args(["--background"]).build())
         .setup(move |app| {
-            let state = AppState::new().map_err(Box::<dyn std::error::Error>::from)?;
+            // A setup error would make Tauri panic and the app vanish without a word.
+            let state = match AppState::new() {
+                Ok(s) => s,
+                Err(e) => {
+                    sweeplark_core::log::error(&format!("could not start: {e}"));
+                    sweeplark_core::platform::system::message_box(
+                        "Sweeplark",
+                        &format!("Sweeplark could not start:\n{e}\n\nPlease report this problem and include the log file."),
+                    );
+                    std::process::exit(1);
+                }
+            };
             if let Some(p) = start_page.clone()
                 && let Ok(mut g) = state.pending_page.lock()
             {
                 *g = Some(p);
             }
             app.manage(state);
-            tray::build(app.handle())?;
+            // Without a tray the window is the only way in: then closing it quits (see below).
+            if let Err(e) = tray::build(app.handle()) {
+                sweeplark_core::log::error(&format!("could not create the tray icon: {e}"));
+            }
             refresh_tray(app.handle());
             commands::apply_autostart(app.handle());
-            if !background {
+            if !background || app.tray_by_id("main").is_none() {
                 show_main(app.handle(), None);
             }
             start_agent(app.handle().clone());
@@ -281,13 +355,26 @@ pub fn run() {
             pc::app_updates,
             pc::app_update,
         ])
-        .build(tauri::generate_context!())
-        .expect("error while starting Sweeplark");
-    app.run(|_app, event| {
+        .build(tauri::generate_context!());
+    let app = match app {
+        Ok(app) => app,
+        Err(e) => {
+            // Without this the app would vanish without a word (no console in release builds).
+            sweeplark_core::log::error(&format!("could not start: {e}"));
+            sweeplark_core::platform::system::message_box(
+                "Sweeplark",
+                &format!("Sweeplark could not start:\n{e}\n\nPlease report this problem (Settings → Report a problem) and include the log file."),
+            );
+            std::process::exit(1);
+        }
+    };
+    app.run(|app, event| {
         // Closing the window frees the WebView; Sweeplark keeps running in the tray.
-        // Only an explicit Quit (exit code given) ends the app.
+        // Only an explicit Quit (exit code given) ends the app. Without a tray icon, closing
+        // the window quits, so Sweeplark never keeps running with no way back in.
         if let RunEvent::ExitRequested { api, code, .. } = event
             && code.is_none()
+            && app.tray_by_id("main").is_some()
         {
             api.prevent_exit();
         }
