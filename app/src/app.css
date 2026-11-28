@@ -177,7 +177,7 @@ p { margin: 0; }
 .chip.teal, .chip.info { background: var(--teal-soft); color: var(--teal-text); }
 
 /* Inputs */
-input[type="text"], input[type="time"], input[type="number"], select, textarea {
+input[type="text"], input[type="password"], input[type="time"], input[type="number"], select, textarea {
   height: 36px; padding: 0 12px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong);
   background: var(--surface); color: var(--ink);
 }

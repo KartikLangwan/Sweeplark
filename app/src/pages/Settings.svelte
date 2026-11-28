@@ -6,7 +6,7 @@
   import { api, on } from "../lib/api";
   import { bytes } from "../lib/format";
   import { applyTheme, saveSettings, t, toast, ui } from "../lib/state.svelte";
-  import type { AiStatus, InstallProgress, Settings, Tier } from "../lib/types";
+  import type { AiStatus, InstallProgress, Provider, Settings, Tier } from "../lib/types";
 
   let s = $state<Settings | null>(null);
   let ai = $state<AiStatus | null>(null);
@@ -29,6 +29,7 @@
     ["notifications", t("Notifications", "Notifications")],
     ["boost", t("Boost & Optimizer", "Boost aur Optimizer")],
     ["ai", "AI"],
+    ["ai-api", t("AI service", "AI service")],
     ["backup", t("Backup & help", "Backup aur madad")],
     ["about", t("About", "About")],
   ]);
@@ -122,6 +123,52 @@
     api.openUrl(`https://github.com/${ui.info?.repo ?? "KartikLangwan/sweeplark"}/issues/new?title=${encodeURIComponent("Bug: ")}&body=${body}`);
   }
   const TIER_LABEL: Record<Tier, string> = { lite: "Lite", balanced: "Balanced", power: "High" };
+
+  // ---- Your own AI service (OpenAI-compatible) ----
+  let providers = $state<Provider[]>([]);
+  let keyInput = $state("");
+  let apiModels = $state<string[]>([]);
+  let apiBusy = $state(false);
+  let apiConsent = $state(false);
+  onMount(() => {
+    api.aiProviders().then((p) => {
+      providers = p;
+      // First visit: show the chosen preset's address instead of an empty box.
+      const cur = p.find((x) => x.id === s?.ai.api.preset);
+      if (s && cur && !s.ai.api.base_url) { s.ai.api.base_url = cur.base_url; if (!s.ai.api.model) s.ai.api.model = cur.default_model; }
+    }).catch(() => {});
+  });
+  const preset = $derived(providers.find((p) => p.id === s?.ai.api.preset));
+  function pickPreset(id: string) {
+    if (!s) return;
+    const p = providers.find((x) => x.id === id);
+    s.ai.api.preset = id;
+    if (p && p.id !== "custom") { s.ai.api.base_url = p.base_url; s.ai.api.model = p.default_model; }
+    apiModels = [];
+  }
+  async function saveKey() {
+    try { await api.aiApiKeySet(keyInput); keyInput = ""; toast(t("Key saved (encrypted)", "Key save ho gayi (encrypted)")); await loadAi(); }
+    catch (e) { toast(String(e), "warn"); }
+  }
+  async function loadModels() {
+    if (!s) return;
+    apiBusy = true;
+    try { apiModels = await api.aiApiModels(s.ai.api.base_url); if (!apiModels.length) toast(t("The service listed no models; type the name", "Service ne koi model nahi diya; naam likhein"), "info"); }
+    catch (e) { toast(String(e), "warn"); } finally { apiBusy = false; }
+  }
+  async function testApi() {
+    if (!s) return;
+    apiBusy = true;
+    try { const r = await api.aiApiTest(s.ai.api.base_url, s.ai.api.model); toast(t(`Works. The AI said: ${r}`, `Chal raha hai. AI ne kaha: ${r}`)); }
+    catch (e) { toast(String(e), "warn"); } finally { apiBusy = false; }
+  }
+  function useApi(on: boolean) {
+    if (!s) return;
+    if (on && !preset?.local && !apiConsent) { toast(t("Tick the box about what is sent first", "Pehle bheje jaane wali jaankari wala box tick karein"), "warn"); return; }
+    s.ai.provider = on ? "api" : "local";
+    if (on) s.ai.enabled = true;
+    save(); setTimeout(loadAi, 600);
+  }
 </script>
 
 <header class="head"><div><h1>{t("Settings", "Settings")}</h1><p class="muted">{t("You are in control. Changes save instantly.", "Har cheez aapke control mein. Badlav turant save hote hain.")}</p></div></header>
@@ -227,6 +274,10 @@
               {#if ai.recommended === m.tier}<span class="chip teal">{t("Best for this PC", "Aapke PC ke liye")}</span>{/if}
               {#if active}<span class="chip good">{t("In use", "Chalu")}</span>{/if}</div>
             <span class="mname">{m.name}</span>
+            <div class="row wrap" style="gap:6px">
+              {#if m.moe}<span class="chip teal" title={t("Mixture of experts: only part of the model works per word, so it is fast", "Mixture of experts: har shabd par model ka chhota hissa kaam karta hai, isliye tez")}>MoE · {m.active_params} {t("active", "active")} / {m.params}</span>{:else}<span class="chip">{m.params}</span>{/if}
+              {#if m.tool_calling}<span class="chip good">{t("Tool calling", "Tool calling")}</span>{:else}<span class="chip ask" title={t("Tool calling is supported on the bigger models", "Tool calling bade models par hai")}>{t("No tool calling", "Tool calling nahi")}</span>{/if}
+            </div>
             <p class="muted small">{m.description}</p>
             <span class="small">{bytes(m.size)} · {m.license}</span>
             {#if !m.fits}<span class="small warn">{t("May be heavy for this PC's RAM", "Is PC ki RAM ke liye bhari ho sakta hai")}</span>{/if}
@@ -243,7 +294,9 @@
           </div>
         {/each}
       </div>
-      <div class="setting"><div><strong>{t("AI on", "AI chalu")}</strong></div><Toggle bind:checked={s.ai.enabled} onchange={save} label={t("AI on", "AI chalu")} disabled={!ai.install.installed_tiers.length} /></div>
+      <div class="setting"><div><strong>{t("AI on", "AI chalu")}</strong></div><Toggle bind:checked={s.ai.enabled} onchange={save} label={t("AI on", "AI chalu")} disabled={!ai.install.installed_tiers.length && ai.provider !== "api"} /></div>
+      <div class="setting"><div><strong>{t("Let the AI run checks and suggest changes", "AI ko khud check aur salah dene dein")}</strong><p class="muted small">{t("Models with tool calling look at any part of the app themselves (folders, startup, tweaks, live use ...) and suggest changes as buttons. Nothing runs until you tick and confirm. Models without tool calling get the facts from the app instead.", "Tool calling wale models app ka koi bhi hissa khud dekh sakte hain (folders, startup, tweaks, live use ...) aur badlav buttons ke roop mein sujhate hain. Aapke tick aur confirm ke bina kuch nahi hota. Bina tool calling wale models ko jaankari app deta hai.")}</p></div>
+        <Toggle bind:checked={s.ai.tool_calling} onchange={save} label={t("Let the AI run checks and suggest changes", "AI ko khud check aur salah dene dein")} /></div>
       <div class="setting"><div><strong>{t("Let the AI check unclear files", "Shaq wali files AI se jaanchwayein")}</strong><p class="muted small">{t("During auto-clean the AI looks at files the rules aren't sure about. If it calls a file risky, you are asked.", "Auto safai mein jin files ki pehchaan pakki na ho, AI dekhe. AI kisi file ko risky bata de toh aapse poocha jayega.")}</p></div>
         <Toggle bind:checked={s.ai.review_files} onchange={save} label={t("Let the AI check unclear files", "Shaq wali files AI se jaanchwayein")} /></div>
       <div class="setting"><div><strong>{t("AI writes reports", "Reports AI likhe")}</strong><p class="muted small">{t("The AI writes the friendly part of reports; the numbers always come from the app.", "Daily/weekly report ka friendly hissa AI likhega; numbers hamesha app ke apne.")}</p></div>
@@ -251,6 +304,37 @@
       <div class="setting"><div><strong>{t("Use the graphics card", "Graphics card use karein")}</strong><p class="muted small">{t("Faster answers when one is available.", "Ho toh jawab tez aate hain.")}</p></div><Toggle bind:checked={s.ai.use_gpu} onchange={save} label={t("Use the graphics card", "Graphics card use karein")} /></div>
       <div class="setting"><div><strong>{t("Unload after chat", "Chat ke baad model band karein")}</strong><p class="muted small">{t("Frees the RAM after this much idle time.", "Itni der kuch na poochein toh RAM wapas.")}</p></div>
         <select bind:value={s.ai.unload_after_secs} onchange={save}><option value={60}>{t("1 min", "1 min")}</option><option value={120}>{t("2 min", "2 min")}</option><option value={300}>{t("5 min", "5 min")}</option><option value={900}>{t("15 min", "15 min")}</option></select></div>
+    </section>
+
+    <section class="card sec" id="ai-api">
+      <div class="card-title"><Icon name="chat" /><h2>{t("Your own AI service", "Apni AI service")}</h2><span class="spacer"></span>
+        {#if ai.provider === "api"}<span class="chip good">{t("In use", "Chalu")}</span>{/if}</div>
+      <p class="muted small" style="margin-bottom:12px">{t("Use any OpenAI-compatible API instead of the model on this PC: OpenAI, Google Gemini, Groq, OpenRouter, or your own server (Ollama, LM Studio). Your key is stored encrypted for your Windows user and is never shown again or exported.", "PC wale model ki jagah koi bhi OpenAI-compatible API use karein: OpenAI, Google Gemini, Groq, OpenRouter, ya apna server (Ollama, LM Studio). Aapki key aapke Windows user ke liye encrypted rehti hai, dobara dikhai ya export nahi hoti.")}</p>
+      <div class="setting"><div><strong>{t("Service", "Service")}</strong>{#if preset?.note}<p class="muted small">{preset.note}{#if preset.key_url} · <button class="link" onclick={() => api.openUrl(preset!.key_url)}>{preset.needs_key ? t("Get a key", "Key lein") : t("Download", "Download")}</button>{/if}</p>{/if}</div>
+        <select value={s.ai.api.preset} onchange={(e) => pickPreset((e.target as HTMLSelectElement).value)}>{#each providers as p}<option value={p.id}>{p.name}</option>{/each}</select></div>
+      <div class="setting"><div><strong>{t("Address (base URL)", "Address (base URL)")}</strong><p class="muted small">{t("The API root, usually ending in /v1. https only (http just for this PC).", "API ka root, aksar /v1 par khatam. Sirf https (http sirf isi PC ke liye).")}</p></div>
+        <input type="text" class="wide-in" bind:value={s.ai.api.base_url} onchange={save} placeholder="https://…/v1" spellcheck="false" /></div>
+      <div class="setting"><div><strong>{t("API key", "API key")}</strong><p class="muted small">{ai.api_key_set ? t("A key is saved. Type a new one to replace it, or save empty to remove it.", "Key save hai. Badalne ke liye nayi likhein, ya khaali save karke hatayein.") : t("Not needed for Ollama or LM Studio.", "Ollama ya LM Studio ke liye zarurat nahi.")}</p></div>
+        <div class="row"><input type="password" class="wide-in" bind:value={keyInput} placeholder={ai.api_key_set ? "••••••••" : "sk-…"} autocomplete="off" /><button class="btn small" onclick={saveKey}>{t("Save", "Save")}</button></div></div>
+      <div class="setting"><div><strong>{t("Model", "Model")}</strong><p class="muted small">{t("Load the list from the service, or type the name.", "Service se list laayein, ya naam likhein.")}</p></div>
+        <div class="row">
+          <input type="text" class="wide-in" list="api-models" bind:value={s.ai.api.model} onchange={save} placeholder={t("model name", "model ka naam")} spellcheck="false" />
+          <datalist id="api-models">{#each apiModels as m}<option value={m}></option>{/each}</datalist>
+          <button class="btn small" onclick={loadModels} disabled={apiBusy || !s.ai.api.base_url}>{t("Load list", "List laao")}</button>
+          <button class="btn small" onclick={testApi} disabled={apiBusy || !s.ai.api.base_url || !s.ai.api.model}>{t("Test", "Test")}</button>
+        </div></div>
+      <div class="setting"><div><strong>{t("This model supports tool calling", "Yeh model tool calling karta hai")}</strong><p class="muted small">{t("Most big hosted models do. Switch off if answers fail.", "Zyadatar bade hosted models karte hain. Jawab na aayein toh band karein.")}</p></div>
+        <Toggle bind:checked={s.ai.api.tool_calling} onchange={save} label={t("Tool calling", "Tool calling")} /></div>
+      {#if !preset?.local}
+        <label class="consent small"><input type="checkbox" bind:checked={apiConsent} />{t("I understand: when I chat, my question and PC facts (like RAM use, app names, folder sizes) are sent to this service. Background reports and file checks stay on this PC.", "Main samajhta hoon: chat karne par mera sawaal aur PC ki jaankari (RAM use, apps ke naam, folder size) is service ko jaayegi. Background reports aur file checks isi PC par rahenge.")}</label>
+      {/if}
+      <div class="row" style="margin-top:10px">
+        {#if ai.provider === "api"}
+          <button class="btn" onclick={() => useApi(false)}>{t("Use the model on this PC instead", "PC wala model use karein")}</button>
+        {:else}
+          <button class="btn primary" onclick={() => useApi(true)} disabled={!s.ai.api.base_url || !s.ai.api.model}>{t("Use this service for chat", "Chat ke liye yeh service use karein")}</button>
+        {/if}
+      </div>
     </section>
   {/if}
 
@@ -347,4 +431,7 @@
   .dev { display: flex; align-items: center; gap: 16px; padding-top: 16px; flex-wrap: wrap; }
   .avatar { width: 54px; height: 54px; border-radius: 16px; display: grid; place-items: center; font-weight: 700; font-size: 18px; color: #fff; background: linear-gradient(135deg, var(--mint), var(--teal)); flex: none; }
   .dname { font-size: 18px; }
+  .wide-in { min-width: 240px; }
+  .consent { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; color: var(--ink-2); }
+  .link { border: 0; background: none; padding: 0; color: var(--teal-text); cursor: pointer; text-decoration: underline; font: inherit; }
 </style>

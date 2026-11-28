@@ -8,22 +8,16 @@ llama_cpp_tag = "b12816"
 cpu_asset_suffix = "bin-win-cpu-x64.zip"
 gpu_asset_suffix = "bin-win-vulkan-x64.zip"
 
-[[model]]
-tier = "lite"
-name = "Qwen3.5 0.8B"
-repo = "unsloth/Qwen3.5-0.8B-GGUF"
-revision = "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0"
-file = "Qwen3.5-0.8B-Q4_K_M.gguf"
-size = 532517120
-sha256 = "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517"
-license = "Apache-2.0"
-context = 4096
-# Small models write short summaries next to the app's own findings.
-style = "brief"
-description = "Lightest. For older PCs with 4–6 GB RAM."
+# Model choice (all GGUF Q4, run by llama.cpp):
+# - Lite stays a small dense model: a mixture-of-experts (MoE) model keeps all its experts in
+#   RAM, so even the smallest good MoE needs ~4 GB and would not fit PCs with 4-6 GB RAM.
+# - Balanced and High are small MoE models (under 10B in total): only a small part of the model works per word
+#   ("active" parameters), so they answer as fast as a 1-4B model while knowing far more.
+# `tool_calling`: the model reliably asks for PC checks itself (OpenAI tool calls). Models
+# without it get the facts picked by the app.
 
 [[model]]
-tier = "balanced"
+tier = "lite"
 name = "Qwen3.5 2B"
 repo = "unsloth/Qwen3.5-2B-GGUF"
 revision = "f6d5376be1edb4d416d56da11e5397a961aca8ae"
@@ -31,19 +25,63 @@ file = "Qwen3.5-2B-Q4_K_M.gguf"
 size = 1280835840
 sha256 = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
 license = "Apache-2.0"
-context = 6144
-style = "full"
-description = "Good balance. For most PCs with 8 GB RAM."
+context = 4096
+style = "brief"
+moe = false
+params = "2B"
+active_params = "2B"
+tool_calling = false
+# Qwen's recommended non-thinking settings; a strong presence penalty stops loops.
+temperature = 0.7
+top_p = 0.8
+top_k = 20
+presence_penalty = 1.5
+repeat_penalty = 1.1
+template_kwargs = { enable_thinking = false }
+description = "Lightest and quick. For older PCs with 4–8 GB RAM. Short answers; no tool calling."
 
 [[model]]
-tier = "power"
-name = "Qwen3.5 4B"
-repo = "unsloth/Qwen3.5-4B-GGUF"
-revision = "e87f176479d0855a907a41277aca2f8ee7a09523"
-file = "Qwen3.5-4B-Q4_K_M.gguf"
-size = 2740937888
-sha256 = "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+tier = "balanced"
+name = "Granite 4.0 H Tiny (MoE)"
+repo = "unsloth/granite-4.0-h-tiny-GGUF"
+revision = "56b37fdc52891304726c4a0a8b140dd1fc1582d5"
+file = "granite-4.0-h-tiny-Q4_K_M.gguf"
+size = 4254815392
+sha256 = "d9baffe0c4c061e699ddeb8a51271f1e1bab29579a27ad3f213bf621a30b24ee"
 license = "Apache-2.0"
 context = 8192
 style = "full"
-description = "Smartest. For PCs with 16 GB RAM or a graphics card."
+moe = true
+params = "7B"
+active_params = "1B"
+tool_calling = true
+# IBM recommends greedy-like decoding for Granite 4.0 instruct.
+temperature = 0.2
+top_p = 0.9
+top_k = 40
+presence_penalty = 0.5
+repeat_penalty = 1.05
+description = "Mixture-of-experts: 7B knowledge at 1B speed, light on memory use while answering. Calls PC checks itself. For PCs with 8–16 GB RAM."
+
+[[model]]
+tier = "power"
+name = "LFM2 8B-A1B (MoE)"
+repo = "LiquidAI/LFM2-8B-A1B-GGUF"
+revision = "145e98524a2ed11d35a45e0080febcee063749b6"
+file = "LFM2-8B-A1B-Q4_K_M.gguf"
+size = 5044779712
+sha256 = "d2185b22630fc68043dac7182f12e86e5ad14990229a90b6c9ad3f4421ddaf82"
+license = "LFM Open License v1.0"
+context = 8192
+style = "full"
+moe = true
+params = "8.3B"
+active_params = "1.5B"
+tool_calling = true
+# Liquid AI's recommended sampling for LFM2.
+temperature = 0.3
+top_p = 0.9
+top_k = 50
+presence_penalty = 0.3
+repeat_penalty = 1.05
+description = "Mixture-of-experts: 8.3B model with 1.5B active, built for fast on-device use and tool calling. Smartest of the three. For PCs with 12 GB+ RAM."

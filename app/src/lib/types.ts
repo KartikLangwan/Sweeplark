@@ -47,7 +47,8 @@ export interface Health {
 
 export type SuggestedAction =
   | { kind: "clean" } | { kind: "review_startup" } | { kind: "restart" } | { kind: "open_windows_security" }
-  | { kind: "backup" } | { kind: "close_apps"; apps: string[] } | { kind: "boost" } | { kind: "optimize" } | { kind: "apps" };
+  | { kind: "backup" } | { kind: "close_apps"; apps: string[] } | { kind: "boost" } | { kind: "optimize" } | { kind: "apps" }
+  | { kind: "storage" } | { kind: "monitor" } | { kind: "tools" } | { kind: "settings" };
 export interface Finding {
   id: string; severity: Severity; topics: string[]; title: string; detail: string; action: SuggestedAction | null;
 }
@@ -81,16 +82,26 @@ export interface Approval { id: number; at: string; status: string; title: strin
 export interface ModelInfo {
   tier: Tier; name: string; repo: string; file: string; size: number; license: string; context: number;
   style: "brief" | "full"; description: string; installed: boolean; fits: boolean;
+  moe: boolean; params: string; active_params: string; tool_calling: boolean;
 }
+export interface ApiSettings { preset: string; base_url: string; model: string; tool_calling: boolean }
+export interface Provider {
+  id: string; name: string; base_url: string; needs_key: boolean; key_url: string; default_model: string; note: string; local: boolean;
+}
+export type ProposedAction =
+  | { kind: "clean"; cleaner_ids: string[] } | { kind: "disable_startup"; id: string } | { kind: "tweak"; id: string }
+  | { kind: "boost" } | { kind: "eco_app"; name: string } | { kind: "end_app"; name: string } | { kind: "run_tool"; tool: string };
+export interface Proposal { action: ProposedAction; title: string; why: string; risk: Risk; preselected: boolean }
 export interface InstallProgress { stage: string; tier: Tier | null; done: number; total: number; error: string | null }
 export interface AiStatus {
   enabled: boolean; tier: Tier | null; recommended: Tier; models: ModelInfo[];
   install: { runtime_installed: boolean; runtime_gpu: boolean; installed_tiers: Tier[]; disk_bytes: number };
   loaded: Tier | null; progress: InstallProgress | null; ram_total: number; has_gpu: boolean;
+  provider: "local" | "api"; api: ApiSettings; api_key_set: boolean; tool_calling: boolean;
 }
 export interface AssistantReply {
   text: string; source: "model" | "rules"; key_points: Finding[]; tools: string[]; actions: SuggestedAction[];
-  model: string | null;
+  model: string | null; proposals: Proposal[];
 }
 export type ChatEvent = { event: "status"; data: string } | { event: "token"; data: string };
 export interface ChatTurn { role: "user" | "assistant"; content: string }
@@ -114,6 +125,7 @@ export interface Settings {
   ai: {
     enabled: boolean; tier: Tier | null; use_gpu: boolean; unload_after_secs: number;
     review_files: boolean; write_summaries: boolean;
+    provider: "local" | "api"; api: ApiSettings; tool_calling: boolean;
   };
   check_updates: boolean;
   skipped_version: string | null;

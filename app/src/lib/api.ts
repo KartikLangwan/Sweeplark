@@ -3,7 +3,7 @@
 
 import type {
   AiStatus, AppInfo, Approval, AssistantReply, ChatEvent, ChatTurn, CleanReport, ChangeRecord, Health, History,
-  Inbox, OptimizePlan, DuplicateReport, InstalledApp, AppUpdate, Leftover, UpdateInfo, TweakState, LiveStats, ProcessGroup, StorageReport, ToolId, PowerPlan, BoostPlan, BoostOptions, BoostReport, OptimizeReport, ScanReport, Settings, StartupItem, Tier, InstallProgress,
+  Inbox, OptimizePlan, DuplicateReport, InstalledApp, AppUpdate, Leftover, UpdateInfo, TweakState, LiveStats, ProcessGroup, StorageReport, ToolId, PowerPlan, BoostPlan, BoostOptions, BoostReport, OptimizeReport, ScanReport, Settings, StartupItem, Tier, InstallProgress, Provider, ProposedAction,
 } from "./types";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -46,6 +46,12 @@ export const api = {
   aiInstall: (tier: Tier, cancel = false) => call<void>("ai_install", { tier, cancel }),
   aiRemove: (tier: Tier) => call<void>("ai_remove", { tier }),
   aiUnload: () => call<void>("ai_unload"),
+  aiWarmup: () => call<void>("ai_warmup"),
+  aiProviders: () => call<Provider[]>("ai_providers"),
+  aiApiKeySet: (key: string) => call<void>("ai_api_key_set", { key }),
+  aiApiModels: (baseUrl: string) => call<string[]>("ai_api_models", { baseUrl }),
+  aiApiTest: (baseUrl: string, model: string) => call<string>("ai_api_test", { baseUrl, model }),
+  aiApply: (action: ProposedAction) => call<string>("ai_apply", { action }),
   efficiency: (name: string, on: boolean) => call<number>("efficiency_mode", { name, on }),
   openSecurity: () => call<void>("open_windows_security"),
   relaunchAdmin: (page: string | null = null) => call<void>("relaunch_as_admin", { page }),

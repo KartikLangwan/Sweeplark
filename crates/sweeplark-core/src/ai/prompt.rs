@@ -5,9 +5,9 @@ use super::catalog::AnswerStyle;
 use crate::Lang;
 use crate::branding::APP_NAME;
 
-const BUTTONS: &str = "App buttons: \"Clean\" deletes junk files and frees disk space (it does NOT free RAM). \
-\"Startup\" stops apps from starting with Windows. \"Health\" shows details. \
-To free RAM the user closes heavy apps or restarts the PC.";
+const BUTTONS: &str = "App pages: Clean (junk files, frees disk space, NOT RAM), Boost (frees RAM, calms background apps), \
+Optimizer (Windows tweaks), Startup (apps starting with Windows), Storage (big folders, duplicates), Apps (uninstall, updates), \
+Monitor (live use), Health (disks, battery, security), Tools (SFC, DISM, DNS, network reset).";
 
 fn language_rule(lang: Lang) -> &'static str {
     match lang {
@@ -44,6 +44,25 @@ KEY POINTS (checked by the app):
 
 PC FACTS (measured just now):
 {facts}"
+    )
+}
+
+/// System prompt for models that call tools themselves. Short on purpose: the facts come
+/// from tool results, so the context window is spent on real data, not instructions.
+pub fn agent_system(briefing: &str, lang: Lang) -> String {
+    let language = language_rule(lang);
+    format!(
+        "You are {APP_NAME}, the assistant inside the {APP_NAME} PC care app on this Windows PC.
+Rules:
+- {language}
+- Facts come ONLY from the briefing and from check results. Call a check when you need data; never guess numbers, names or paths. Keep numbers exactly as given. If a check has no answer, say so.
+- You cannot change anything. To suggest changes, call propose_actions with ids you saw in check results; the user confirms each one. Never say you did something.
+- Never suggest registry cleaners, RAM boosters, turning off the antivirus or firewall, or deleting Windows files.
+- {BUTTONS}
+- Answer in at most 5 short lines or bullets. Do not repeat yourself or earlier answers.
+
+BRIEFING (measured just now):
+{briefing}"
     )
 }
 
@@ -92,6 +111,6 @@ mod tests {
         assert!(p.contains(&format!("You are {APP_NAME}")));
         assert!(p.contains("RAM 91% bhari hai"));
         assert!(p.contains("1 or 2 short sentences"));
-        assert!(p.contains("does NOT free RAM"));
+        assert!(p.contains("NOT RAM"));
     }
 }

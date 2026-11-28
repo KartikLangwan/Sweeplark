@@ -46,6 +46,14 @@ pub enum SuggestedAction {
     Optimize,
     /// Open the Apps page (uninstall, updates).
     Apps,
+    /// Open Storage (big folders, duplicates).
+    Storage,
+    /// Open the live Monitor.
+    Monitor,
+    /// Open Tools (Windows repair tools, hardware details).
+    Tools,
+    /// Open Settings.
+    Settings,
 }
 
 #[derive(Debug, Clone, Serialize)]

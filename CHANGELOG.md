@@ -4,6 +4,16 @@
 
 **Faster, lighter, safer.** A full audit of 1.4.0 with every finding fixed.
 
+AI update (new downloads of 1.4.1)
+- **New models:** Balanced is now Granite 4.0 H Tiny (7B, 1B active) and High is LFM2 8B-A1B (8.3B, 1.5B active) — both small mixture-of-experts (MoE) models under 10B: fast and light, made for tool calling. Lite is Qwen3.5 2B (the 0.8B model looped and repeated itself).
+- **No more repeated answers:** loops are cut while the answer streams, a reply that copies the previous one is asked again, and every model uses its maker's recommended settings.
+- **Chat scrolling fixed:** a hidden gap under each answer pushed the chat around. The chat now follows new text while you are at the bottom, stays put when you scroll up to read, and has a "Latest" button.
+- **The AI sees the whole app:** folders (any path, or Downloads/Desktop/Documents …), junk per cleaner, startup, Optimizer, live CPU/network/disk, hardware details and the app's own settings, plus buttons to every page.
+- **Tool calling with confirm:** Balanced, High and API models run these checks themselves and suggest changes (cleanup, startup, tweaks, Boost, Efficiency mode, end app, Windows tools). Each one is labelled Safe / Check first / Risky by the app; nothing runs until you tick it and press Confirm, and "Select all" is there. Lite shows "tool calling not supported on this model".
+- **Startup round:** the model loads when the Assistant opens and gets measured facts before every answer, kept short so the context window never overflows.
+- **Your own AI service:** OpenAI, Google Gemini, Groq, OpenRouter, Ollama, LM Studio or any OpenAI-compatible server; load the model list, test the connection; the key is stored encrypted and never exported.
+- Lighter engine: 8-bit memory for the model's context, smaller batches, thinking off where the model allows it.
+
 Hotfix (new downloads of 1.4.1)
 - **Sweeplark opens again.** Opening the window from the tray, from the Start menu while Sweeplark already ran in the background, or after closing the window could freeze the app. The window now always opens.
 - If Sweeplark can't start, it says why (and writes it to the log) instead of disappearing.

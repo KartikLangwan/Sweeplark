@@ -166,6 +166,7 @@ pub struct ServerOptions {
     pub gpu_layers: u32,
     pub threads: Option<usize>,
     pub startup_timeout: Duration,
+    pub reasoning_off: bool,
 }
 
 impl ServerOptions {
@@ -174,7 +175,9 @@ impl ServerOptions {
             context: spec.context,
             gpu_layers: if gpu { 99 } else { 0 },
             threads: None,
-            startup_timeout: Duration::from_secs(90),
+            // Big MoE files can take longer to map from a slow disk.
+            startup_timeout: Duration::from_secs(if spec.size > 6 << 30 { 180 } else { 90 }),
+            reasoning_off: spec.reasoning_off,
         }
     }
 }
@@ -253,10 +256,15 @@ impl ModelServer {
             .args(["--threads", &threads.to_string()])
             .args(["--parallel", "1", "--no-webui", "--jinja"])
             .args(["--api-key", &key])
-            .args(["--reasoning-budget", "0"])
+            // Less memory: 8-bit key cache (half the size, no quality loss to speak of), and
+            // a single small batch since only one person asks at a time.
+            .args(["--cache-type-k", "q8_0", "--batch-size", "512", "--ubatch-size", "256"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if opts.reasoning_off {
+            cmd.args(["--reasoning-budget", "0"]);
+        }
         if let Some(dir) = exe.parent() {
             cmd.current_dir(dir);
         }

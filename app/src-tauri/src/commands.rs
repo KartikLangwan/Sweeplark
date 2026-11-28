@@ -399,6 +399,14 @@ pub struct AiStatus {
     progress: Option<InstallProgress>,
     ram_total: u64,
     has_gpu: bool,
+    provider: sweeplark_core::settings::AiProvider,
+    api: sweeplark_core::settings::ApiSettings,
+    api_key_set: bool,
+    tool_calling: bool,
+}
+
+fn api_key_path(app: &AppHandle) -> std::path::PathBuf {
+    app.state::<AppState>().paths.data_dir.join("ai").join("api_key.bin")
 }
 
 #[tauri::command]
@@ -414,7 +422,7 @@ pub async fn ai_status(app: AppHandle) -> CmdResult<AiStatus> {
             .iter()
             .map(|m| ModelInfo {
                 installed: install.installed_tiers.contains(&m.tier),
-                fits: m.ram_needed() < h.memory_total / 2,
+                fits: catalog::fits(m, h.memory_total),
                 spec: m.clone(),
             })
             .collect();
@@ -428,6 +436,10 @@ pub async fn ai_status(app: AppHandle) -> CmdResult<AiStatus> {
             progress: state.ai.progress.lock().map_err(err)?.clone(),
             ram_total: h.memory_total,
             has_gpu: h.has_dedicated_gpu(),
+            provider: s.ai.provider,
+            api: s.ai.api.clone(),
+            api_key_set: ai::secret::load(&api_key_path(&app)).is_some(),
+            tool_calling: s.ai.tool_calling,
         })
     })
     .await
@@ -573,6 +585,34 @@ impl PcSource for RealPc {
     fn apps(&self) -> Vec<sweeplark_core::apps::InstalledApp> {
         sweeplark_core::apps::installed(system_registry().as_ref())
     }
+    fn folder(&self, path: &std::path::Path) -> Option<sweeplark_core::storage::StorageReport> {
+        // Read-only walk with a short time limit, so a chat answer never waits long.
+        Some(sweeplark_core::storage::analyze(path, std::time::Duration::from_secs(20)))
+    }
+    fn hardware(&self) -> Vec<(String, String)> {
+        sweeplark_core::tools::hardware_info().items
+    }
+    fn settings_summary(&self) -> Option<String> {
+        let s = settings_of(&self.app);
+        let a = &s.agent;
+        Some(format!(
+            "Trust level {:?}. Auto-clean {:?} at {} ({:?} approval). Background monitor {}. Smart alerts {}. Start with Windows {}. Game mode {}. RAM guard {} at {}%. Restore point before tweaks {}. {} folders on the never-clean list. AI: {:?}, tool calling {}.",
+            s.trust_level,
+            a.auto_clean.frequency,
+            a.auto_clean.time,
+            a.approval,
+            if a.enabled { "on" } else { "off" },
+            if a.smart_alerts { "on" } else { "off" },
+            if a.start_with_windows { "on" } else { "off" },
+            if s.boost.auto_game { "on" } else { "off" },
+            if s.boost.ram_guard { "on" } else { "off" },
+            s.boost.ram_guard_percent,
+            if s.restore_point_before_tweaks { "on" } else { "off" },
+            s.whitelist.len(),
+            s.ai.provider,
+            if s.ai.tool_calling { "on" } else { "off" },
+        ))
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -588,6 +628,23 @@ pub struct ChatTurn {
     content: String,
 }
 
+/// The user's API as a client, when it is switched on and complete.
+fn api_client(app: &AppHandle, s: &Settings) -> Option<(ai::client::LlamaClient, ai::ModelInfo)> {
+    if !s.ai.enabled || s.ai.provider != sweeplark_core::settings::AiProvider::Api || s.ai.api.base_url.is_empty() || s.ai.api.model.is_empty() {
+        return None;
+    }
+    let key = ai::secret::load(&api_key_path(app));
+    let client = ai::client::LlamaClient::remote(&s.ai.api.base_url, key, &s.ai.api.model);
+    let info = ai::ModelInfo {
+        name: s.ai.api.model.clone(),
+        style: catalog::AnswerStyle::Full,
+        tool_calling: s.ai.tool_calling && s.ai.api.tool_calling,
+        sampling: ai::client::Sampling::default().with_max(400),
+        context: 32_768,
+    };
+    Some((client, info))
+}
+
 #[tauri::command]
 pub async fn ai_chat(app: AppHandle, question: String, history: Vec<ChatTurn>, on_event: Channel<ChatEvent>) -> CmdResult<AssistantReply> {
     blocking(move || {
@@ -598,21 +655,119 @@ pub async fn ai_chat(app: AppHandle, question: String, history: Vec<ChatTurn>, o
         let history: Vec<ChatMessage> = history
             .into_iter()
             .filter(|t| t.role == "user" || t.role == "assistant")
-            .map(|t| ChatMessage { role: t.role, content: t.content })
+            .map(|t| ChatMessage { role: t.role, content: t.content.chars().take(2000).collect() })
             .collect();
+        let question: String = question.chars().take(2000).collect();
         let _ = on_event.send(ChatEvent::Status(s.language.pick("Checking your PC…", "PC ki jaankari dekh raha hoon…").into()));
         let mut stream = |piece: &str| on_event.send(ChatEvent::Token(piece.to_string())).is_ok();
-        if state.ai.usable_spec(&s).is_some() {
+        if let Some((client, info)) = api_client(&app, &s) {
+            let _ = on_event.send(ChatEvent::Status(s.language.pick("Asking your AI service…", "Aapki AI service se pooch raha hoon…").into()));
+            return Ok(ai::answer(&question, &history, &facts, Some((&client, &info)), &mut stream));
+        }
+        if s.ai.provider == sweeplark_core::settings::AiProvider::Local
+            && let Some(spec) = state.ai.usable_spec(&s)
+        {
             if !state.ai.is_loaded() {
                 let _ = on_event.send(ChatEvent::Status(s.language.pick("Loading the AI model…", "AI model load ho raha hai…").into()));
             }
-            if let Ok(reply) = state.ai.with_model(&s, |client, spec| ai::answer(&question, &history, &facts, Some((client, spec)), &mut stream)) {
+            let info = ai::ModelInfo::from_spec(&spec, s.ai.tool_calling);
+            if let Ok(reply) = state.ai.with_model(&s, |client, _| ai::answer(&question, &history, &facts, Some((client, &info)), &mut stream)) {
                 return Ok(reply);
             }
         }
         Ok(ai::answer(&question, &history, &facts, None, &mut stream))
     })
     .await
+}
+
+/// Startup round: load the local model in the background when the Assistant opens, so the
+/// first answer does not wait for loading.
+#[tauri::command]
+pub fn ai_warmup(app: AppHandle) {
+    let s = settings_of(&app);
+    if s.ai.provider != sweeplark_core::settings::AiProvider::Local || app.state::<AppState>().ai.usable_spec(&s).is_none() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        if !state.ai.is_loaded() {
+            let _ = state.ai.with_model(&s, |_, _| ());
+        }
+    });
+}
+
+#[tauri::command]
+pub fn ai_providers() -> Vec<ai::providers::Provider> {
+    ai::providers::PROVIDERS.to_vec()
+}
+
+/// Save (or clear, with an empty text) the API key. It is encrypted and never sent back.
+#[tauri::command]
+pub async fn ai_api_key_set(app: AppHandle, key: String) -> CmdResult<()> {
+    blocking(move || ai::secret::save(&api_key_path(&app), &key).map_err(err)).await
+}
+
+/// Models the provider offers, for the model picker.
+#[tauri::command]
+pub async fn ai_api_models(app: AppHandle, base_url: String) -> CmdResult<Vec<String>> {
+    blocking(move || {
+        let base = ai::providers::normalize_base_url(&base_url)?;
+        let key = ai::secret::load(&api_key_path(&app));
+        ai::client::LlamaClient::remote(&base, key, "").list_models().map_err(err)
+    })
+    .await
+}
+
+/// Send a tiny question to check the address, key and model. Returns the reply.
+#[tauri::command]
+pub async fn ai_api_test(app: AppHandle, base_url: String, model: String) -> CmdResult<String> {
+    blocking(move || {
+        let base = ai::providers::normalize_base_url(&base_url)?;
+        let key = ai::secret::load(&api_key_path(&app));
+        let client = ai::client::LlamaClient::remote(&base, key, &model);
+        let msgs = [ChatMessage::user("Reply with the single word: OK")];
+        let reply = client.chat(&msgs, &ai::client::Sampling::default().with_max(16)).map_err(err)?;
+        Ok(reply.trim().chars().take(80).collect())
+    })
+    .await
+}
+
+/// Run one suggestion the user confirmed in chat, through the same code as the pages.
+#[tauri::command]
+pub async fn ai_apply(app: AppHandle, action: ai::actions::ProposedAction) -> CmdResult<String> {
+    use ai::actions::ProposedAction as A;
+    let lang = settings_of(&app).language;
+    match action {
+        A::Clean { cleaner_ids } => {
+            let a2 = app.clone();
+            let ids = cleaner_ids.clone();
+            blocking(move || {
+                let s = settings_of(&a2);
+                let ctx = ScanContext::system(&s);
+                let state = a2.state::<AppState>();
+                let report = cleaner::scan(&state.rules, &ctx, &ScanOptions::from_settings(&s));
+                if !ids.iter().any(|id| report.get(id).is_some()) {
+                    return Err("Nothing to clean any more".to_string());
+                }
+                *state.last_scan.lock().map_err(err)? = Some(report);
+                Ok(())
+            })
+            .await?;
+            let r = clean(app, cleaner_ids, true, Vec::new()).await?;
+            Ok(lang.pick(&format!("Cleaned {}", sweeplark_core::util::format_bytes(r.freed_bytes)), &format!("{} saaf kiya", sweeplark_core::util::format_bytes(r.freed_bytes))).to_string())
+        }
+        A::DisableStartup { id } => startup_set(app, id, false).await.map(|_| lang.pick("Startup app turned off", "Startup app band").to_string()),
+        A::Tweak { id } => crate::pc::tweak_set(app, id, true).await.map(|_| lang.pick("Tweak turned on", "Tweak chalu").to_string()),
+        A::Boost => crate::pc::boost_apply(app, sweeplark_core::boost::BoostOptions { trim_ram: true, eco_cpu: true, eco_gpu: true, ..Default::default() })
+            .await
+            .map(|_| lang.pick("Boost done", "Boost ho gaya").to_string()),
+        A::EcoApp { name } => efficiency_mode(app, name, true).await.map(|n| format!("Efficiency mode: {n}")),
+        A::EndApp { name } => crate::pc::process_end(app, name).await.map(|n| lang.pick(&format!("Ended {n} processes"), &format!("{n} process band")).to_string()),
+        A::RunTool { tool } => {
+            let t: sweeplark_core::tools::Tool = serde_json::from_value(serde_json::json!(tool)).map_err(|_| "Unknown tool".to_string())?;
+            crate::pc::tool_run(t).await
+        }
+    }
 }
 
 /// Windows "Efficiency mode" for every process of an app (e.g. all chrome.exe).

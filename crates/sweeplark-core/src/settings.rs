@@ -154,11 +154,46 @@ pub struct AiSettings {
     pub review_files: bool,
     /// Let the AI write the daily/weekly summary text.
     pub write_summaries: bool,
+    /// Where answers come from: the model on this PC, or the user's own API.
+    pub provider: AiProvider,
+    pub api: ApiSettings,
+    /// Let capable models run checks and suggest actions themselves (tool calling).
+    pub tool_calling: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AiProvider {
+    #[default]
+    Local,
+    Api,
+}
+
+/// An OpenAI-compatible API chosen by the user. The key is stored separately (encrypted).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ApiSettings {
+    /// Preset id from `ai::providers` ("custom" for anything else).
+    pub preset: String,
+    pub base_url: String,
+    pub model: String,
+    /// The model supports tool calling (most big hosted models do).
+    pub tool_calling: bool,
 }
 
 impl Default for AiSettings {
     fn default() -> Self {
-        Self { enabled: false, tier: None, use_gpu: true, unload_after_secs: 120, review_files: true, write_summaries: true }
+        Self {
+            enabled: false,
+            tier: None,
+            use_gpu: true,
+            unload_after_secs: 120,
+            review_files: true,
+            write_summaries: true,
+            provider: AiProvider::Local,
+            api: ApiSettings { preset: "gemini".into(), tool_calling: true, ..Default::default() },
+            tool_calling: true,
+        }
     }
 }
 
@@ -244,6 +279,19 @@ impl Settings {
         }
         self.recycle_bin_min_age_days = self.recycle_bin_min_age_days.min(3650);
         self.ai.unload_after_secs = self.ai.unload_after_secs.clamp(30, 3600);
+        self.ai.api.model = self.ai.api.model.trim().chars().take(200).collect();
+        if !self.ai.api.base_url.trim().is_empty() {
+            match crate::ai::providers::normalize_base_url(&self.ai.api.base_url) {
+                Ok(u) => self.ai.api.base_url = u,
+                Err(_) => {
+                    crate::log::warn("settings: unsafe AI address dropped");
+                    self.ai.api.base_url.clear();
+                }
+            }
+        }
+        if self.ai.provider == AiProvider::Api && (self.ai.api.base_url.is_empty() || self.ai.api.model.is_empty()) {
+            self.ai.provider = AiProvider::Local;
+        }
         // Times must be "HH:MM"; anything else would silently switch a feature off.
         let fix = |t: &mut String, default: &str| {
             if crate::agent::schedule::parse_hm(t).is_none() {

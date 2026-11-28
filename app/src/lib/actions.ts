@@ -16,6 +16,10 @@ export function actionLabel(a: SuggestedAction): string {
     case "boost": return t("Open Boost", "Boost kholein");
     case "optimize": return t("Open Optimizer", "Optimizer kholein");
     case "apps": return t("Open Apps", "Apps kholein");
+    case "storage": return t("Open Storage", "Storage kholein");
+    case "monitor": return t("Open Monitor", "Monitor kholein");
+    case "tools": return t("Open Tools", "Tools kholein");
+    case "settings": return t("Open Settings", "Settings kholein");
   }
 }
 
@@ -28,6 +32,9 @@ export function actionIcon(a: SuggestedAction): string {
     case "apps": return "apps";
     case "open_windows_security": return "shield";
     case "close_apps": return "cpu";
+    case "storage": return "disk";
+    case "monitor": return "pulse";
+    case "tools": return "settings";
     default: return "info";
   }
 }
@@ -40,6 +47,10 @@ export function runAction(a: SuggestedAction): void {
     case "boost": return go("boost");
     case "optimize": return go("optimizer");
     case "apps": return go("apps");
+    case "storage": return go("storage");
+    case "monitor": return go("monitor");
+    case "tools": return go("tools");
+    case "settings": return go("settings");
     case "open_windows_security": void api.openSecurity(); return;
     case "restart": return toast(t("Save your work, then Start → Power → Restart.", "Kaam save karke Start → Power → Restart karein."), "info");
     case "backup": return toast(t("Copy important files to a USB drive or cloud storage.", "Zaruri files ko pen drive ya cloud par copy karein."), "info");

@@ -94,7 +94,7 @@ let settings: Settings = {
     approval: "ask_always",
     notify: { enabled: true, sound: true, max_per_day: 4, quiet_from: "22:30", quiet_to: "08:00" },
   },
-  ai: { enabled: true, tier: "balanced", use_gpu: true, unload_after_secs: 120, review_files: true, write_summaries: true },
+  ai: { enabled: true, tier: "balanced", use_gpu: true, unload_after_secs: 120, review_files: true, write_summaries: true, provider: "local", api: { preset: "gemini", base_url: "", model: "", tool_calling: true }, tool_calling: true },
   check_updates: true, skipped_version: null,
   boost: { never: [], auto_game: false, ram_guard: false, ram_guard_percent: 88 }, restore_point_before_tweaks: true, rev: 0,
 };
@@ -134,11 +134,12 @@ const history: History = {
 
 const aiStatus: AiStatus = {
   enabled: true, tier: "balanced", recommended: "balanced", ram_total: 8 * GB, has_gpu: false, loaded: null, progress: null,
-  install: { runtime_installed: true, runtime_gpu: false, installed_tiers: ["balanced"], disk_bytes: 1.32 * GB },
+  install: { runtime_installed: true, runtime_gpu: false, installed_tiers: ["balanced"], disk_bytes: 4.3 * GB },
+  provider: "local", api: { preset: "gemini", base_url: "", model: "", tool_calling: true }, api_key_set: false, tool_calling: true,
   models: [
-    { tier: "lite", name: "Qwen3.5 0.8B", repo: "unsloth/Qwen3.5-0.8B-GGUF", file: "Qwen3.5-0.8B-Q4_K_M.gguf", size: 532517120, license: "Apache-2.0", context: 4096, style: "brief", description: "Sabse halka. 4-6 GB RAM wale purane PCs ke liye.", installed: false, fits: true },
-    { tier: "balanced", name: "Qwen3.5 2B", repo: "unsloth/Qwen3.5-2B-GGUF", file: "Qwen3.5-2B-Q4_K_M.gguf", size: 1280835840, license: "Apache-2.0", context: 6144, style: "full", description: "Achha balance. 8 GB RAM wale zyadatar PCs ke liye.", installed: true, fits: true },
-    { tier: "power", name: "Qwen3.5 4B", repo: "unsloth/Qwen3.5-4B-GGUF", file: "Qwen3.5-4B-Q4_K_M.gguf", size: 2740937888, license: "Apache-2.0", context: 8192, style: "full", description: "Sabse samajhdar. 16 GB RAM ya graphics card wale PCs ke liye.", installed: false, fits: false },
+    { tier: "lite", name: "Qwen3.5 2B", repo: "unsloth/Qwen3.5-2B-GGUF", file: "Qwen3.5-2B-Q4_K_M.gguf", size: 1280835840, license: "Apache-2.0", context: 4096, style: "brief", description: "Lightest and quick. For older PCs with 4–8 GB RAM. Short answers; no tool calling.", installed: false, fits: true, moe: false, params: "2B", active_params: "2B", tool_calling: false },
+    { tier: "balanced", name: "Granite 4.0 H Tiny (MoE)", repo: "unsloth/granite-4.0-h-tiny-GGUF", file: "granite-4.0-h-tiny-Q4_K_M.gguf", size: 4254815392, license: "Apache-2.0", context: 8192, style: "full", description: "Mixture-of-experts: 7B knowledge at 1B speed. Calls PC checks itself. For PCs with 8–16 GB RAM.", installed: true, fits: true, moe: true, params: "7B", active_params: "1B", tool_calling: true },
+    { tier: "power", name: "LFM2 8B-A1B (MoE)", repo: "LiquidAI/LFM2-8B-A1B-GGUF", file: "LFM2-8B-A1B-Q4_K_M.gguf", size: 5044779712, license: "LFM Open License v1.0", context: 8192, style: "full", description: "Mixture-of-experts: 8.3B model with 1.5B active, built for fast on-device use and tool calling. For PCs with 12 GB+ RAM.", installed: false, fits: false, moe: true, params: "8.3B", active_params: "1.5B", tool_calling: true },
   ],
 };
 
@@ -163,6 +164,15 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
     approvals_list: approvals,
     approval_decide: { freed_bytes: 1.6 * GB, deleted_files: 8348, ledger_id: 8, outcomes: [] },
     ai_status: aiStatus,
+    ai_providers: [
+      { id: "openai", name: "OpenAI", base_url: "https://api.openai.com/v1", needs_key: true, key_url: "https://platform.openai.com/api-keys", default_model: "gpt-4o-mini", note: "Paid. Strong tool calling.", local: false },
+      { id: "gemini", name: "Google Gemini", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", needs_key: true, key_url: "https://aistudio.google.com/apikey", default_model: "gemini-2.5-flash", note: "Free tier available. Tool calling.", local: false },
+      { id: "ollama", name: "Ollama (on this PC)", base_url: "http://localhost:11434/v1", needs_key: false, key_url: "https://ollama.com/download", default_model: "qwen3:4b", note: "Runs your own models locally.", local: true },
+      { id: "custom", name: "Custom (OpenAI-compatible)", base_url: "", needs_key: false, key_url: "", default_model: "", note: "Any server with an OpenAI-compatible /v1 API.", local: false },
+    ],
+    ai_api_models: ["gemini-2.5-flash", "gemini-2.5-pro"],
+    ai_api_test: "OK",
+    ai_apply: "Done",
     efficiency_mode: 7,
     boost_plan: { ram_used: 6.9 * GB, ram_total: 8 * GB, cpu_percent: 41, gpu_percent: 37, foreground: "chrome", can_purge_standby: false, on_battery: false, protected: ["Discord", "Spotify"],
       apps: [["Teams", 1.1 * GB, 6.2, 0], ["Code", 820 * MB, 1.1, 0], ["Spotify", 340 * MB, 0.6, 0], ["Discord", 410 * MB, 2.4, 4.8], ["OneDrive", 120 * MB, 3.9, 0], ["steamwebhelper", 380 * MB, 1.2, 6.1]].map(([name, m, c, g]) => ({ name, pids: [1, 2], memory_bytes: m, cpu_percent: c, gpu_percent: g })) },
@@ -221,5 +231,10 @@ export async function mockChat(question: string, onEvent: (e: ChatEvent) => void
     await wait(18);
   }
   return { text, source: "model", key_points: findings.slice(0, 3), tools: ["specs", "performance", "problems"],
-    actions: [{ kind: "close_apps", apps: ["chrome", "Teams"] }, { kind: "review_startup" }], model: "Qwen3.5 2B" };
+    actions: [{ kind: "close_apps", apps: ["chrome", "Teams"] }, { kind: "review_startup" }], model: "Granite 4.0 H Tiny (MoE)",
+    proposals: [
+      { action: { kind: "boost" }, title: "Run Boost (free RAM, calm background apps)", why: "RAM is 86% full", risk: "safe", preselected: true },
+      { action: { kind: "disable_startup", id: "run:spotify" }, title: "Stop Spotify starting with Windows", why: "Not needed at start", risk: "safe", preselected: true },
+      { action: { kind: "end_app", name: "chrome" }, title: "End chrome (unsaved work in it is lost)", why: "Uses 2.4 GB", risk: "ask", preselected: false },
+    ] };
 }

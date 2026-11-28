@@ -60,6 +60,20 @@ const RULES: &[(Tool, &[&str])] = &[
         Tool::Apps,
         &["uninstall", "install", "program", "software", "app hata", "apps", "update", "अनइंस्टॉल", "ऐप"],
     ),
+    (
+        Tool::Live,
+        &[
+            "network", "internet", "net speed", "wifi", "download speed", "upload speed", "disk speed", "clock", "mhz",
+            "core", "cores", "नेटवर्क", "इंटरनेट",
+        ],
+    ),
+    (Tool::Hardware, &["motherboard", "bios", "ram stick", "hardware detail", "serial number", "मदरबोर्ड"]),
+    (Tool::Cleanup, &["junk", "kachra", "clean", "saaf", "safai", "temp", "cache", "सफाई"]),
+    (
+        Tool::Settings,
+        &["auto clean", "auto-clean", "autoclean", "approval", "ijazat", "game mode", "ram guard", "trust level", "my settings"],
+    ),
+    (Tool::Folder, &["folder", "directory", "फोल्डर"]),
 ];
 
 /// Tools to run for this question. Specs and Problems are always included: they are short
@@ -92,6 +106,8 @@ mod tests {
         assert!(route("is my antivirus on?").contains(&Tool::Security));
         assert!(route("battery kitni ghis gayi").contains(&Tool::Battery));
         assert!(route("aaj kya kiya tumne").contains(&Tool::History));
+        assert!(route("internet speed kitni hai").contains(&Tool::Live));
+        assert!(route("junk kitna hai").contains(&Tool::Cleanup));
         let t = route("tum kaun ho");
         assert!(is_vague(&t));
     }

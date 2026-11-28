@@ -16,18 +16,56 @@ pub fn strip_think(text: &str) -> String {
     out.trim().to_string()
 }
 
-/// Cut the text where a line or sentence starts repeating.
+fn sentence_key(s: &str) -> String {
+    s.trim().to_lowercase().chars().filter(|c| c.is_alphanumeric() || *c == ' ').collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Cut the text where a line or sentence starts repeating (small models loop).
 pub fn cut_repetition(text: &str) -> String {
     let mut seen = std::collections::HashSet::new();
-    let mut out: Vec<&str> = Vec::new();
-    for line in text.lines() {
-        let key = line.trim().to_lowercase();
-        if key.len() >= 12 && !seen.insert(key) {
-            break;
+    let mut out = String::new();
+    'lines: for (i, line) in text.lines().enumerate() {
+        if i > 0 {
+            out.push('\n');
         }
-        out.push(line);
+        // Sentences inside the line too: "A. B. A. B." is a loop on one line.
+        let mut rest = line;
+        while !rest.is_empty() {
+            let end = rest.find(['.', '!', '?', '।']).map(|e| e + rest[e..].chars().next().map_or(1, char::len_utf8)).unwrap_or(rest.len());
+            let (sentence, tail) = rest.split_at(end);
+            let key = sentence_key(sentence);
+            if key.len() >= 10 && !seen.insert(key) {
+                break 'lines;
+            }
+            out.push_str(sentence);
+            rest = tail;
+        }
     }
-    out.join("\n").trim().to_string()
+    out.trim().to_string()
+}
+
+/// Watches a streamed answer and says stop once it starts looping.
+#[derive(Default)]
+pub struct LoopWatch {
+    text: String,
+}
+
+impl LoopWatch {
+    /// Add a piece; `false` = the answer started repeating itself.
+    pub fn push(&mut self, piece: &str) -> bool {
+        self.text.push_str(piece);
+        cut_repetition(&self.text).len() + 40 >= self.text.trim().len()
+    }
+}
+
+/// Word overlap of two answers (0..1). Small models tend to send the previous answer again.
+pub fn similarity(a: &str, b: &str) -> f32 {
+    let words = |t: &str| sentence_key(t).split(' ').filter(|w| w.len() > 2).map(str::to_string).collect::<std::collections::HashSet<_>>();
+    let (x, y) = (words(a), words(b));
+    if x.is_empty() || y.is_empty() {
+        return 0.0;
+    }
+    x.intersection(&y).count() as f32 / x.len().max(y.len()) as f32
 }
 
 fn numbers(text: &str) -> Vec<String> {
@@ -197,6 +235,22 @@ mod tests {
         assert!(check("RAM 91% bhari hai. Chrome band karein.", facts).is_some());
         assert!(numbers_grounded("llama 31 GB", "llama 31.0 GB"));
         assert!(numbers_grounded("RAM 7.30 GB", "RAM 7.3 GB"));
+    }
+
+    #[test]
+    fn catches_loops_on_one_line_and_repeats() {
+        let one = "RAM is high. Close Chrome to free memory. RAM is high. Close Chrome to free memory.";
+        assert_eq!(cut_repetition(one), "RAM is high. Close Chrome to free memory.");
+        let mut w = LoopWatch::default();
+        assert!(w.push("Your RAM is very full right now. "));
+        assert!(w.push("Close some apps. "));
+        let mut looped = true;
+        for _ in 0..4 {
+            looped &= w.push("Your RAM is very full right now. Close some apps. ");
+        }
+        assert!(!looped);
+        assert!(similarity("RAM 91% full, close Chrome now", "RAM 91% full, close Chrome now!") > 0.9);
+        assert!(similarity("RAM 91% full", "Disk C has 41 GB free") < 0.3);
     }
 
     #[test]

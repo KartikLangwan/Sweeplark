@@ -32,10 +32,10 @@ Not code-signed yet: if SmartScreen appears, click **More info → Run anyway**.
 
 | | |
 |---|---|
-| 🪶 **Light** | ~8 MB app, Rust core, no background services. Closing the window frees its memory; the tray reads stats only while you hover it. |
+| 🪶 **Light** | ~15 MB app, Rust core, no background services. Closing the window frees its memory; the tray reads stats only while you hover it. |
 | 🛡️ **Safe by design** | Preview before every action, personal folders are never touched, files that look like *your* data always need your tick. |
 | 🧾 **Honest** | Every change goes into a ledger. Startup changes can be undone. No fake "RAM boost", no registry cleaner. |
-| 🤖 **Offline AI** | A small local model (Lite / Balanced / High) explains your PC, writes daily reports and double-checks unclear files. Loaded only for seconds, then unloaded. |
+| 🤖 **Offline AI** | Fast local models (Lite, plus mixture-of-experts Balanced / High) explain your PC, suggest fixes you confirm, write daily reports and double-check unclear files. Or plug in your own AI service. |
 | 🌐 **English & Hinglish** | English by default; Hinglish can be picked in Settings. |
 | 🚫 **No tracking** | No ads, no account, no telemetry. |
 
@@ -57,7 +57,7 @@ What changed in each version: see [CHANGELOG.md](CHANGELOG.md).
 - **Background jobs** — long tasks keep running when you switch pages, with progress, time left and tips.
 - **Tray** — starts with Windows; hover shows CPU/GPU usage and temperature, RAM and free disk; quick Boost.
 - **Background agent** — smart alerts, scheduled auto-clean with approval, daily and weekly reports.
-- **Offline AI assistant** — answers from measured facts (performance, graphics, background apps, storage, startup, Optimizer, installed apps, security) and offers buttons to act; three model sizes.
+- **AI assistant** — sees every part of the app (performance, folders, junk, startup, Optimizer, live use, hardware, apps, security, settings), suggests changes you confirm one by one or all at once, three local models (two MoE) or your own OpenAI-compatible API.
 - **Updates** — checks GitHub Releases at startup and asks before updating. **Report a problem** opens a prefilled GitHub issue.
 
 ## How the approval gate works
@@ -68,15 +68,22 @@ What changed in each version: see [CHANGELOG.md](CHANGELOG.md).
 
 More in [`docs/SAFETY.md`](docs/SAFETY.md).
 
-## Offline AI
+## AI assistant
 
-| Tier | Model | Download | For |
-|---|---|---|---|
-| Lite | Qwen3.5 0.8B | 533 MB | 4–6 GB RAM |
-| Balanced | Qwen3.5 2B | 1.28 GB | 8 GB RAM |
-| High | Qwen3.5 4B | 2.74 GB | 16 GB RAM or a graphics card |
+| Tier | Model | Type | Download | For |
+|---|---|---|---|---|
+| Lite | Qwen3.5 2B | dense, no tool calling | 1.28 GB | 4–8 GB RAM |
+| Balanced | Granite 4.0 H Tiny | **MoE** (7B, 1B active), tool calling | 4.25 GB | 8–16 GB RAM |
+| High | LFM2 8B-A1B | **MoE** (8.3B, 1.5B active), tool calling | 5.04 GB | 12 GB+ RAM |
 
-Runs on [llama.cpp](https://github.com/ggml-org/llama.cpp). Models are pinned and SHA-256 verified. Small models don't need tool calling: the app picks and runs the tools, the model only reads short facts, and a guard rejects made-up numbers. Details in [`docs/AI.md`](docs/AI.md).
+Runs on [llama.cpp](https://github.com/ggml-org/llama.cpp). Models are pinned and SHA-256 verified.
+Mixture-of-experts (MoE) models only use a small part of themselves per word, so they answer about as fast as a 1–2B model. All models stay under 10B parameters: enough for a PC care app, light on RAM and CPU.
+
+- **Every answer is grounded:** before the model answers, the app measures the PC and hands it the facts (a "startup round"). A guard rejects made-up numbers, repeated answers and unsafe advice.
+- **Tool calling:** models that support it look at any part of the app themselves — folders, junk scan, startup, Optimizer, live use, hardware, settings — and **suggest changes as buttons**. Each suggestion gets a Safe / Check first / Risky label from the app's own rules. Nothing runs until you tick it and press Confirm ("Select all" is there too). The Lite model gets the facts from the app instead.
+- **Your own AI service (optional):** any OpenAI-compatible API — OpenAI, Google Gemini, Groq, OpenRouter, Ollama, LM Studio or a custom server. The key is stored encrypted for your Windows user and never exported. Chat then sends your question and PC facts to that service; background reports and file checks stay on the PC.
+
+Details in [`docs/AI.md`](docs/AI.md).
 
 ## Project layout
 
