@@ -33,6 +33,7 @@
     if (!r) return;
     for (const k of Object.keys(selected)) delete selected[k];
     for (const k of Object.keys(approvedFiles)) delete approvedFiles[k];
+    // Only plain safe items start ticked; anything else is the user's choice.
     for (const c of r.cleaners) selected[c.id] = c.status.kind === "ready" && c.risk === "safe";
     results.scan = r;
   }
@@ -43,14 +44,26 @@
     for (const c of report.cleaners) m.set(c.category, [...(m.get(c.category) ?? []), c]);
     return [...m.entries()];
   });
-  const chosen = $derived(report ? report.cleaners.filter((c) => selected[c.id] && c.status.kind === "ready") : []);
+  // Everything that has something to remove can be ticked. The user decides; each risk is explained.
+  const pickable = (c: CleanerPreview) => c.files > 0;
+  const chosen = $derived(report ? report.cleaners.filter((c) => selected[c.id] && pickable(c)) : []);
+  const runningChosen = $derived(chosen.filter((c) => c.status.kind === "app_running"));
+  const adminChosen = $derived(chosen.filter((c) => c.needs_admin && !ui.info?.is_admin));
   const flaggedChosen = $derived(chosen.flatMap((c) => c.flagged.filter((f) => approvedFiles[f.path])));
   const total = $derived(chosen.reduce((s, c) => s + c.bytes - c.flagged_bytes, 0) + flaggedChosen.reduce((s, f) => s + f.bytes, 0));
+  const problems = $derived.by(() => {
+    const out: { name: string; text: string }[] = [];
+    for (const o of result?.outcomes ?? []) {
+      for (const e of o.errors) out.push({ name: o.name, text: e });
+      if (o.skipped_reason && o.skipped_reason !== "nothing to clean or not ready") out.push({ name: o.name, text: o.skipped_reason });
+    }
+    return out;
+  });
   const risky = $derived(chosen.filter((c) => c.risk !== "safe"));
-  const needAdmin = $derived(report ? report.cleaners.filter((c) => c.status.kind === "needs_admin").length : 0);
+  const needAdmin = $derived(report ? report.cleaners.filter((c) => c.needs_admin && c.files > 0 && !ui.info?.is_admin).length : 0);
 
   function readyOf(items: CleanerPreview[]): CleanerPreview[] {
-    return items.filter((c) => c.status.kind === "ready");
+    return items.filter(pickable);
   }
   function allReadyOn(items: CleanerPreview[]): boolean {
     const r = readyOf(items);
@@ -62,14 +75,14 @@
   }
 
   function start() {
-    if (risky.length || flaggedChosen.length) confirm = true;
+    if (risky.length || flaggedChosen.length || runningChosen.length || adminChosen.length) confirm = true;
     else run(false);
   }
 
   async function run(confirmed: boolean) {
     confirm = false;
     const ids = chosen.map((c) => c.id), files = flaggedChosen.map((f) => f.path);
-    const r = await runJob("clean", t("Cleaning", "Safai ho rahi hai"), "clean", () => api.clean(ids, confirmed, files));
+    const r = await runJob("clean", t("Cleaning", "Safai ho rahi hai"), "clean", () => api.clean(ids, confirmed, files, runningChosen.length > 0));
     if (!r) return;
     results.clean = r;
     results.scan = null;
@@ -80,7 +93,7 @@
     switch (c.status.kind) {
       case "empty": return t("Nothing found", "Kuch nahi mila");
       case "needs_admin": return t("Needs administrator", "Admin chahiye");
-      case "app_running": return t(`Close first: ${c.status.apps.join(", ")}`, `Pehle band karein: ${c.status.apps.join(", ")}`);
+      case "app_running": return t(`${c.status.apps.join(", ")} is running: files it uses will be skipped`, `${c.status.apps.join(", ")} chal rahi hai: jo files use mein hain woh chhut jayengi`);
       default: return "";
     }
   }
@@ -109,6 +122,12 @@
         {#if result.outcomes.some((o) => o.recycled)}{t("Your files that you ticked went to the Recycle Bin.", "Aapki tick ki hui files Recycle Bin mein gayi hain.")}{/if}
         {#if result.outcomes.some((o) => o.kept_for_approval)}{t("Files that look like yours were not touched.", "Aapki files jaisi lagne wali files ko haath nahi lagaya.")}{/if}
         {t("Recorded in History.", "Yeh safai Hisaab mein likh di gayi hai.")}</p>
+      {#if problems.length}
+        <div class="problems" role="alert">
+          <strong>{t(`${problems.length} problem(s):`, `${problems.length} problem:`)}</strong>
+          {#each problems as pr}<p class="small selectable"><b>{pr.name}</b>: {pr.text}</p>{/each}
+        </div>
+      {/if}
     </div>
   </div>
 {/if}
@@ -162,7 +181,7 @@
       <div class="group-head">
         <h3 class="cat">{CATS[cat] ?? cat}</h3>
         {#if readyItems.length}
-          <span class="muted small num">{bytes(readyItems.reduce((s, c) => s + c.bytes, 0))} {t("ready", "ready")}</span>
+          <span class="muted small num">{bytes(readyItems.reduce((s, c) => s + c.bytes - c.flagged_bytes, 0))} {t("found", "mila")}</span>
         {/if}
         <span class="spacer"></span>
         {#if readyItems.length}
@@ -173,16 +192,18 @@
       </div>
       <div class="card list">
         {#each items as c}
-          <div class="item" class:dim={c.status.kind !== "ready"}>
-            <input type="checkbox" bind:checked={selected[c.id]} disabled={c.status.kind !== "ready"} aria-label={c.name} />
+          <div class="item" class:dim={!c.files}>
+            <input type="checkbox" bind:checked={selected[c.id]} disabled={!c.files} aria-label={c.name} />
             <button class="name" onclick={() => (open[c.id] = !open[c.id])} disabled={!c.files}>
               <span class="row wrap"><strong>{c.name}</strong>
                 <span class="chip {c.risk}">{c.risk === "safe" ? "Safe" : c.risk === "ask" ? t("Asks first", "Poochega") : "Expert"}</span>
+                {#if c.status.kind === "app_running"}<span class="chip ask">{t("App is running", "App chal rahi hai")}</span>{/if}
+                {#if c.needs_admin && !ui.info?.is_admin}<span class="chip ask">{t("May need administrator", "Admin ki zaroorat ho sakti hai")}</span>{/if}
                 {#if c.flagged.length}<span class="chip ask">{t(`${c.flagged.length} files may be yours`, `${c.flagged.length} files aapki ho sakti hain`)}</span>{/if}
               </span>
               <span class="muted small">{statusText(c) || c.description}</span>
             </button>
-            <strong class="num size">{c.files ? bytes(c.bytes) : "–"}</strong>
+            <strong class="num size" title={c.flagged_bytes ? t(`${bytes(c.flagged_bytes)} more may be your own files and is not counted`, `${bytes(c.flagged_bytes)} aur aapki apni files ho sakti hain, ginti mein nahi`) : undefined}>{c.files ? bytes(c.bytes - c.flagged_bytes) : "–"}</strong>
             {#if c.files}<button class="btn ghost small" aria-label="Details" onclick={() => (open[c.id] = !open[c.id])}><Icon name={open[c.id] ? "down" : "chevron"} size={16} /></button>{/if}
           </div>
           {#if open[c.id]}
@@ -215,6 +236,8 @@
 <Modal bind:open={confirm} title={t("Clean these?", "Pakka saaf karein?")}>
   <div class="col">
     <p>{t("Please check these first:", "Yeh cheezein dhyan se dekh lein:")}</p>
+    {#each runningChosen as c}<div class="note"><Icon name="alert" size={15} /><span><strong>{c.name}</strong>: {statusText(c)}.</span></div>{/each}
+    {#each adminChosen as c}<div class="note"><Icon name="alert" size={15} /><span><strong>{c.name}</strong>: {t("needs administrator rights. Files Windows refuses to delete are skipped and listed with the error.", "ko admin rights chahiye. Jo files Windows delete nahi karne deta woh chhut jayengi aur error ke saath dikhengi.")}</span></div>{/each}
     {#each risky as c}<div class="note"><Icon name="alert" size={15} /><span><strong>{c.name}</strong>{c.note ? `: ${c.note}` : ""}</span></div>{/each}
     {#if flaggedChosen.length}<div class="note"><Icon name="file" size={15} /><span>{t(`You picked ${flaggedChosen.length} files that may be yours. They go to the Recycle Bin, so you can restore them.`, `Aapne ${flaggedChosen.length} aisi files chuni hain jo aapki ho sakti hain. Ye Recycle Bin mein jayengi, wapas la sakte hain.`)}</span></div>{/if}
     <p class="muted small">{t("Deleted cache and temp files don't come back. Apps recreate them when needed.", "Cache aur temp files delete hone ke baad wapas nahi aatin. Apps unhe zarurat par dobara bana leti hain.")}</p>
@@ -230,6 +253,7 @@
   .titles { display: flex; flex-direction: column; gap: 4px; }
   .toolbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 14px; padding: 12px 16px; margin-bottom: 16px; background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(8px); }
   .big { font-size: 22px; }
+  .problems { margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--amber) 16%, transparent); display: flex; flex-direction: column; gap: 2px; }
   .group { margin-bottom: 16px; }
   .group-head { display: flex; align-items: center; gap: 10px; margin: 0 4px 8px; }
   .cat { font-size: 12.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--slate); }

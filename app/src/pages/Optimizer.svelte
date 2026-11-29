@@ -96,8 +96,9 @@
       toast(on ? t(`Applied: ${tw.name}`, `Lag gaya: ${tw.name}`) : t(`Undone: ${tw.name}`, `Wapas liya: ${tw.name}`));
       if (on && tw.restart) toast(restartText(tw.restart), "info");
     } catch (e) {
-      const msg = String(e);
-      toast(msg.includes("administrator") ? t("Needs administrator: restart Sweeplark as admin (Startup page).", "Admin chahiye: Sweeplark ko admin mode mein kholein.") : msg, "warn");
+      const msg = String(e).replace(/^Error:\s*/, "");
+      const hint = msg.toLowerCase().includes("administrator") ? t(" Restart Sweeplark as administrator and try again.", " Sweeplark ko admin mode mein kholkar dobara try karein.") : "";
+      toast(t(`Could not change ${tw.name}: ${msg}${hint}`, `${tw.name} badal nahi paaye: ${msg}${hint}`), "warn");
     } finally {
       busy = null;
       await load();
@@ -173,7 +174,7 @@
           {#if tw.note}<span class="note small"><Icon name="alert" size={13} />{tw.note}</span>{/if}
         </div>
         {#if busy === tw.id}<div class="spin"></div>{/if}
-        <Toggle controlled checked={tw.applied} label={tw.name} disabled={!tw.available || busy !== null || blocked(tw)} onchange={(v) => toggle(tw, v)} />
+        <Toggle controlled checked={tw.applied} label={tw.name} disabled={!tw.available || busy !== null} onchange={(v) => toggle(tw, v)} />
       </div>
     {:else}
       <div class="empty">{t("Nothing here for your trust level. Change it in Settings to see more.", "Aapke trust level par yahan kuch nahi. Settings mein badal kar aur dekhein.")}</div>

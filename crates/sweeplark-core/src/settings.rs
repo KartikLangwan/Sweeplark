@@ -27,6 +27,8 @@ pub struct Settings {
     /// A version the user chose to skip.
     pub skipped_version: Option<String>,
     pub boost: BoostSettings,
+    /// Auto mode: a background routine that frees RAM and cleans chosen safe junk.
+    pub auto: AutoSettings,
     /// Create a Windows restore point before Optimizer changes that need administrator.
     pub restore_point_before_tweaks: bool,
     /// Goes up on every save. A save based on an older copy is refused, so a change made
@@ -46,6 +48,62 @@ pub struct BoostSettings {
     /// background apps by itself (at most every 10 minutes).
     pub ram_guard: bool,
     pub ram_guard_percent: u8,
+}
+
+/// Auto mode: every `interval_minutes` the app looks at RAM. If it is above the limit it
+/// frees RAM from background apps; it also cleans the chosen *safe* junk. One-time setup.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoSettings {
+    pub enabled: bool,
+    /// How often to check (1 to 1440 minutes).
+    pub interval_minutes: u32,
+    /// Free RAM when usage is at or above this percent.
+    pub ram_limit_percent: u8,
+    pub free_ram: bool,
+    pub clean_junk: bool,
+    /// Cleaner ids (safe ones only) that Auto mode may run.
+    pub cleaners: Vec<String>,
+    /// Show a notification when something was freed.
+    pub notify: bool,
+    /// Calm heavy background apps (Efficiency mode) while the CPU stays at or above the limit.
+    /// Recorded in History so it can be undone.
+    pub eco_cpu: bool,
+    pub cpu_limit_percent: u8,
+    /// Let the offline AI write the message about what Auto did. Off by default: Auto works
+    /// fine with plain rules. The model is loaded only for that moment and unloaded again.
+    pub use_ai: bool,
+    /// Which downloaded model Auto may load (`None` = the one chosen in AI settings).
+    pub ai_tier: Option<Tier>,
+}
+
+/// Safe cleaners that Auto mode runs until the user picks others.
+pub const AUTO_DEFAULT_CLEANERS: &[&str] = &[
+    "windows.temp.user",
+    "windows.thumbnails",
+    "windows.crash_dumps.user",
+    "windows.error_reports.user",
+];
+
+impl Default for AutoSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_minutes: 10,
+            ram_limit_percent: 85,
+            free_ram: true,
+            clean_junk: true,
+            cleaners: AUTO_DEFAULT_CLEANERS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            notify: true,
+            eco_cpu: false,
+            cpu_limit_percent: 90,
+            use_ai: false,
+            ai_tier: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -89,7 +147,13 @@ pub struct AutoCleanSettings {
 
 impl Default for AutoCleanSettings {
     fn default() -> Self {
-        Self { frequency: Frequency::Daily, time: "13:00".into(), weekday: 6, only_when_idle: true, when_disk_low: true }
+        Self {
+            frequency: Frequency::Daily,
+            time: "13:00".into(),
+            weekday: 6,
+            only_when_idle: true,
+            when_disk_low: true,
+        }
     }
 }
 
@@ -106,7 +170,13 @@ pub struct NotifySettings {
 
 impl Default for NotifySettings {
     fn default() -> Self {
-        Self { enabled: true, sound: true, max_per_day: 4, quiet_from: "22:30".into(), quiet_to: "08:00".into() }
+        Self {
+            enabled: true,
+            sound: true,
+            max_per_day: 4,
+            quiet_from: "22:30".into(),
+            quiet_to: "08:00".into(),
+        }
     }
 }
 
@@ -132,7 +202,10 @@ impl Default for AgentSettings {
             start_with_windows: true,
             sample_minutes: 5,
             daily_summary: Some("21:00".into()),
-            weekly_summary: Some(WeeklySlot { weekday: 6, time: "20:00".into() }),
+            weekly_summary: Some(WeeklySlot {
+                weekday: 6,
+                time: "20:00".into(),
+            }),
             smart_alerts: true,
             auto_clean: AutoCleanSettings::default(),
             approval: ApprovalMode::AskAlways,
@@ -191,7 +264,11 @@ impl Default for AiSettings {
             review_files: true,
             write_summaries: true,
             provider: AiProvider::Local,
-            api: ApiSettings { preset: "gemini".into(), tool_calling: true, ..Default::default() },
+            api: ApiSettings {
+                preset: "gemini".into(),
+                tool_calling: true,
+                ..Default::default()
+            },
             tool_calling: true,
         }
     }
@@ -199,7 +276,12 @@ impl Default for AiSettings {
 
 impl Default for BoostSettings {
     fn default() -> Self {
-        Self { never: Vec::new(), auto_game: false, ram_guard: false, ram_guard_percent: 88 }
+        Self {
+            never: Vec::new(),
+            auto_game: false,
+            ram_guard: false,
+            ram_guard_percent: 88,
+        }
     }
 }
 
@@ -218,6 +300,7 @@ impl Default for Settings {
             check_updates: true,
             skipped_version: None,
             boost: BoostSettings::default(),
+            auto: AutoSettings::default(),
             restore_point_before_tweaks: true,
             rev: 0,
         }
@@ -235,34 +318,54 @@ impl Settings {
             }
             s
         };
-        let Ok(text) = std::fs::read_to_string(path) else { return defaults() };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return defaults();
+        };
         match serde_json::from_str::<Settings>(&text) {
             Ok(s) => s.sanitized(),
             // Readable JSON with one bad value (e.g. from a newer version): keep every part
             // that still reads, so the whitelist is never dropped because of one field.
-            Err(e) if serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v.is_object()) => {
+            Err(e)
+                if serde_json::from_str::<serde_json::Value>(&text)
+                    .is_ok_and(|v| v.is_object()) =>
+            {
                 let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
                 let mut base = serde_json::to_value(defaults()).unwrap_or_default();
                 if let (Some(obj), Some(b)) = (v.as_object(), base.as_object_mut()) {
                     for (k, val) in obj {
                         let mut trial = b.clone();
                         trial.insert(k.clone(), val.clone());
-                        if serde_json::from_value::<Settings>(serde_json::Value::Object(trial)).is_ok() {
+                        if serde_json::from_value::<Settings>(serde_json::Value::Object(trial))
+                            .is_ok()
+                        {
                             b.insert(k.clone(), val.clone());
                         } else {
-                            crate::log::warn(&format!("settings: ignored unreadable \"{k}\" ({e})"));
+                            crate::log::warn(&format!(
+                                "settings: ignored unreadable \"{k}\" ({e})"
+                            ));
                         }
                     }
                 }
-                let backup = path.with_extension(format!("broken-{}.json", chrono::Utc::now().format("%Y%m%d-%H%M%S")));
+                let backup = path.with_extension(format!(
+                    "broken-{}.json",
+                    chrono::Utc::now().format("%Y%m%d-%H%M%S")
+                ));
                 let _ = std::fs::copy(path, &backup);
-                serde_json::from_value::<Settings>(base).map(Settings::sanitized).unwrap_or_else(|_| defaults())
+                serde_json::from_value::<Settings>(base)
+                    .map(Settings::sanitized)
+                    .unwrap_or_else(|_| defaults())
             }
             Err(e) => {
                 // Keep the broken file so the whitelist and choices are not lost for good.
-                let backup = path.with_extension(format!("broken-{}.json", chrono::Utc::now().format("%Y%m%d-%H%M%S")));
+                let backup = path.with_extension(format!(
+                    "broken-{}.json",
+                    chrono::Utc::now().format("%Y%m%d-%H%M%S")
+                ));
                 let _ = std::fs::copy(path, &backup);
-                crate::log::warn(&format!("settings file unreadable ({e}); using defaults, copy kept at {}", backup.display()));
+                crate::log::warn(&format!(
+                    "settings file unreadable ({e}); using defaults, copy kept at {}",
+                    backup.display()
+                ));
                 defaults()
             }
         }
@@ -289,7 +392,9 @@ impl Settings {
                 }
             }
         }
-        if self.ai.provider == AiProvider::Api && (self.ai.api.base_url.is_empty() || self.ai.api.model.is_empty()) {
+        if self.ai.provider == AiProvider::Api
+            && (self.ai.api.base_url.is_empty() || self.ai.api.model.is_empty())
+        {
             self.ai.provider = AiProvider::Local;
         }
         // Times must be "HH:MM"; anything else would silently switch a feature off.
@@ -311,6 +416,11 @@ impl Settings {
         self.whitelist.retain(|p| !p.as_os_str().is_empty());
         self.boost.never.retain(|n| !n.trim().is_empty());
         self.boost.ram_guard_percent = self.boost.ram_guard_percent.clamp(70, 97);
+        self.auto.interval_minutes = self.auto.interval_minutes.clamp(1, 1440);
+        self.auto.ram_limit_percent = self.auto.ram_limit_percent.clamp(60, 97);
+        self.auto.cpu_limit_percent = self.auto.cpu_limit_percent.clamp(50, 99);
+        self.auto.cleaners.retain(|c| !c.trim().is_empty());
+        self.auto.cleaners.dedup();
         self
     }
 
@@ -340,13 +450,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("settings.json");
         assert_eq!(Settings::load(&p).recycle_bin_min_age_days, 7);
-        let s = Settings { recycle_bin_min_age_days: 30, ..Default::default() };
+        let s = Settings {
+            recycle_bin_min_age_days: 30,
+            ..Default::default()
+        };
         s.save(&p).unwrap();
         assert_eq!(Settings::load(&p).recycle_bin_min_age_days, 30);
         std::fs::write(&p, "{ broken").unwrap();
         assert_eq!(Settings::load(&p).recycle_bin_min_age_days, 7);
         // The broken file is kept, so choices like the whitelist are not lost for good.
-        let kept = std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("broken-"));
+        let kept = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().contains("broken-"));
         assert!(kept);
         // Out-of-range values from an old or hand-edited file are pulled back.
         let mut odd = Settings::default();
@@ -356,7 +472,11 @@ mod tests {
         assert_eq!(fixed.agent.sample_minutes, 1);
         assert_eq!(fixed.boost.ram_guard_percent, 70);
         // One unknown value (from a newer version) keeps the rest, whitelist included.
-        std::fs::write(&p, r#"{"whitelist":["C:\\keep"],"language":"klingon","recycle_bin_min_age_days":30}"#).unwrap();
+        std::fs::write(
+            &p,
+            r#"{"whitelist":["C:\\keep"],"language":"klingon","recycle_bin_min_age_days":30}"#,
+        )
+        .unwrap();
         let partly = Settings::load(&p);
         assert_eq!(partly.whitelist, vec![std::path::PathBuf::from("C:\\keep")]);
         assert_eq!(partly.recycle_bin_min_age_days, 30);

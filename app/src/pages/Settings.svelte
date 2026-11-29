@@ -8,39 +8,42 @@
   import { applyTheme, saveSettings, t, toast, ui } from "../lib/state.svelte";
   import type { AiStatus, InstallProgress, Provider, Settings, Tier } from "../lib/types";
 
+  let { group = "settings" }: { group?: "settings" | "ai" } = $props();
   let s = $state<Settings | null>(null);
   let ai = $state<AiStatus | null>(null);
+  let loadError = $state<string | null>(null);
   let progress = $state<InstallProgress | null>(null);
   let newPath = $state("");
   let newNever = $state("");
   let exportText = $state<string | null>(null);
   let importText = $state<string | null>(null);
   let report = $state<string | null>(null);
-  let current = $state("general");
   const DAYS = $derived(ui.settings?.language === "hinglish"
     ? ["Somvar", "Mangalvar", "Budhvar", "Guruvar", "Shukravar", "Shanivar", "Ravivar"]
     : ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]);
 
-  // Jump bar: each chip scrolls to the section with the matching id.
-  const SECTIONS = $derived<[string, string][]>([
-    ["general", t("General", "General")],
-    ["trust", t("Trust", "Bharosa")],
-    ["automation", t("Automation", "Automatic kaam")],
-    ["notifications", t("Notifications", "Notifications")],
-    ["boost", t("Boost & Optimizer", "Boost aur Optimizer")],
-    ["ai", "AI"],
-    ["ai-api", t("AI service", "AI service")],
-    ["backup", t("Backup & help", "Backup aur madad")],
-    ["about", t("About", "About")],
+  // Tabs: one section at a time, so nothing is buried in a long scroll.
+  const ALL = $derived<[string, string, "settings" | "ai"][]>([
+    ["general", t("General", "General"), "settings"],
+    ["trust", t("Trust", "Bharosa"), "settings"],
+    ["automation", t("Automation", "Automatic kaam"), "settings"],
+    ["notifications", t("Notifications", "Notifications"), "settings"],
+    ["boost", t("Boost & Optimizer", "Boost aur Optimizer"), "settings"],
+    ["backup", t("Backup & help", "Backup aur madad"), "settings"],
+    ["about", t("About", "About"), "settings"],
+    ["ai", t("On this PC", "Is PC par"), "ai"],
+    ["ai-api", t("Your own service", "Apni service"), "ai"],
   ]);
+  const SECTIONS = $derived(ALL.filter((x) => x[2] === group));
+  // A page opened from elsewhere (e.g. "Install AI model") can ask for a specific tab.
+  let current = $state((() => { const w = ui.tab; ui.tab = null; return w && ["general","trust","automation","notifications","boost","backup","about","ai","ai-api"].includes(w) ? w : group === "ai" ? "ai" : "general"; })());
   function go(id: string) {
     current = id;
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    document.querySelector("main")?.scrollTo({ top: 0 });
   }
 
   onMount(() => {
-    api.settings().then((x) => (s = structuredClone(x)));
-    loadAi();
+    loadAll();
     const u = on<InstallProgress>("ai-progress", (p) => {
       progress = p;
       if (p.stage === "done") { toast(t("AI model is ready", "AI model taiyaar hai")); loadAi(); api.settings().then((x) => (s = structuredClone(x))); }
@@ -51,9 +54,14 @@
     return () => { u.then((f) => f()); c.then((f) => f()); };
   });
 
+  async function loadAll() {
+    loadError = null;
+    try { s = structuredClone(await api.settings()); await loadAi(); }
+    catch (e) { loadError = String(e); }
+  }
   async function loadAi() {
-    ai = await api.aiStatus();
-    progress = ai.progress;
+    try { ai = await api.aiStatus(); progress = ai.progress; }
+    catch (e) { if (!ai) loadError = String(e); }
   }
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -171,16 +179,27 @@
   }
 </script>
 
-<header class="head"><div><h1>{t("Settings", "Settings")}</h1><p class="muted">{t("You are in control. Changes save instantly.", "Har cheez aapke control mein. Badlav turant save hote hain.")}</p></div></header>
+<header class="head"><div>
+  <h1>{group === "ai" ? t("AI models", "AI models") : t("Settings", "Settings")}</h1>
+  <p class="muted">{group === "ai"
+    ? t("Download a small model that runs on this PC, or connect your own AI service.", "PC par chalne wala chhota model download karein, ya apni AI service jodein.")
+    : t("You are in control. Changes save instantly.", "Har cheez aapke control mein. Badlav turant save hote hain.")}</p>
+</div></header>
 
-{#if s}
-  <nav class="jump" aria-label={t("Jump to a section", "Kisi section par jaayein")}>
+{#if loadError}
+  <div class="card" role="alert"><strong>{t("Could not load this page.", "Yeh page load nahi hua.")}</strong>
+    <p class="muted small selectable">{loadError}</p>
+    <button class="btn small" onclick={loadAll}>{t("Try again", "Dobara try karein")}</button></div>
+{:else if !s}
+  <div class="row"><div class="spin"></div><span class="muted">{t("Loading…", "Load ho raha hai…")}</span></div>
+{:else}
+  <div class="jump" role="tablist" aria-label={group === "ai" ? t("AI sections", "AI sections") : t("Settings sections", "Settings sections")}>
     {#each SECTIONS as [id, label]}
-      <button class:on={current === id} onclick={() => go(id)}>{label}</button>
+      <button role="tab" aria-selected={current === id} class:on={current === id} onclick={() => go(id)}>{label}</button>
     {/each}
-  </nav>
+  </div>
 
-  <section class="card sec" id="general">
+  <section class="card sec" id="general" hidden={current !== "general"}>
     <div class="card-title"><Icon name="sparkle" /><h2>{t("General", "General")}</h2></div>
     <div class="setting"><div><strong>{t("Language", "Bhasha (Language)")}</strong><p class="muted small">{t("Used across the app, notifications, reports and the assistant.", "Poore app, notifications, reports aur assistant mein.")}</p></div>
       <div class="seg"><button class:on={s.language === "en"} onclick={() => { s!.language = "en"; save(); }}>English</button>
@@ -189,7 +208,7 @@
       <div class="seg">{#each [["light", t("Light", "Light")], ["dark", t("Dark", "Dark")]] as [id, label]}<button class:on={ui.theme === id} onclick={() => applyTheme(id as "light" | "dark")}>{label}</button>{/each}</div></div>
   </section>
 
-  <section class="card sec" id="trust">
+  <section class="card sec" id="trust" hidden={current !== "trust"}>
     <div class="card-title"><Icon name="shield" /><h2>{t("Trust and approvals", "Bharosa aur ijazat")}</h2></div>
     <div class="setting"><div><strong>{t("Trust level", "Bharose ka level")}</strong><p class="muted small">{t("Safe: only safe items are shown. Ask: items that ask first too. Expert: everything (always asks).", "Safe: sirf safe cheezein dikhengi. Ask: poochne wali bhi. Expert: sab kuch (hamesha pooch kar).")}</p></div>
       <div class="seg">{#each ["safe", "ask", "expert"] as lvl}<button class:on={s.trust_level === lvl} onclick={() => { s!.trust_level = lvl as Settings["trust_level"]; save(); }}>{lvl === "safe" ? t("Safe", "Safe") : lvl === "ask" ? t("Ask", "Ask") : t("Expert", "Expert")}</button>{/each}</div></div>
@@ -208,7 +227,7 @@
       </div></div>
   </section>
 
-  <section class="card sec" id="automation">
+  <section class="card sec" id="automation" hidden={current !== "automation"}>
     <div class="card-title"><Icon name="restart" /><h2>{t("Automation", "Automatic kaam")}</h2></div>
     <div class="setting"><div><strong>{t("Start with Windows", "Windows ke saath chalu ho")}</strong><p class="muted small">{t("Runs quietly in the tray. The background monitor uses no AI and almost no CPU.", "Tray mein chupchaap chalega. Background monitor bina AI ke, lagbhag 0% CPU.")}</p></div>
       <Toggle bind:checked={s.agent.start_with_windows} onchange={save} label={t("Start with Windows", "Windows ke saath chalu ho")} /></div>
@@ -235,7 +254,7 @@
       <Toggle bind:checked={s.agent.smart_alerts} onchange={save} label={t("Smart alerts", "Smart alerts")} /></div>
   </section>
 
-  <section class="card sec" id="notifications">
+  <section class="card sec" id="notifications" hidden={current !== "notifications"}>
     <div class="card-title"><Icon name="inbox" /><h2>{t("Notifications", "Notifications")}</h2></div>
     <div class="setting"><div><strong>{t("Show notifications", "Notifications dikhayein")}</strong></div><Toggle bind:checked={s.agent.notify.enabled} onchange={save} label={t("Notifications", "Notifications")} /></div>
     <div class="setting"><div><strong>{t("Sound", "Awaaz (sound)")}</strong><p class="muted small">{t("A soft chime when approval is needed.", "Ijazat maangte waqt halki si awaaz.")}</p></div><Toggle bind:checked={s.agent.notify.sound} onchange={save} label={t("Sound", "Awaaz (sound)")} /></div>
@@ -245,7 +264,7 @@
       <div class="row"><input type="time" bind:value={s.agent.notify.quiet_from} onchange={save} /><span class="muted">{t("to", "se")}</span><input type="time" bind:value={s.agent.notify.quiet_to} onchange={save} /></div></div>
   </section>
 
-  <section class="card sec" id="boost">
+  <section class="card sec" id="boost" hidden={current !== "boost"}>
     <div class="card-title"><Icon name="rocket" /><h2>{t("Boost and Optimizer", "Boost aur Optimizer")}</h2></div>
     <div class="setting"><div><strong>{t("Restore point before Optimizer changes", "Optimizer se pehle restore point")}</strong><p class="muted small">{t("Before the first system-level tweak of a session, Windows saves a restore point (when running as administrator).", "Har session ke pehle system tweak se pehle Windows ek restore point banata hai (admin mode mein).")}</p></div>
       <Toggle bind:checked={s.restore_point_before_tweaks} onchange={save} label={t("Restore point before Optimizer changes", "Optimizer se pehle restore point")} /></div>
@@ -261,8 +280,11 @@
       </div></div>
   </section>
 
+  {#if !ai && group === "ai"}
+    <div class="row"><div class="spin"></div><span class="muted">{t("Loading…", "Load ho raha hai…")}</span></div>
+  {/if}
   {#if ai}
-    <section class="card sec" id="ai">
+    <section class="card sec" id="ai" hidden={current !== "ai"}>
       <div class="card-title"><Icon name="bird" /><h2>{t("Offline AI", "Offline AI")}</h2><span class="spacer"></span>
         <span class="muted small">{t(`${bytes(ai.install.disk_bytes)} used · RAM ${bytes(ai.ram_total)}`, `${bytes(ai.install.disk_bytes)} jagah · RAM ${bytes(ai.ram_total)}`)}{ai.has_gpu ? t(" · graphics card found", " · graphics card mila") : ""}</span></div>
       <p class="muted small" style="margin-bottom:12px">{t("The model loads only for a few seconds when needed (a report, a file check or a chat), then unloads. Everything stays on this PC; the internet is used once, for the download.", "Model sirf zarurat par kuch seconds ke liye load hota hai (summary, file check ya chat), phir band. Sab kuch isi PC par; internet sirf ek baar download ke liye.")}</p>
@@ -282,14 +304,18 @@
             <span class="small">{bytes(m.size)} · {m.license}</span>
             {#if !m.fits}<span class="small warn">{t("May be heavy for this PC's RAM", "Is PC ki RAM ke liye bhari ho sakta hai")}</span>{/if}
             {#if downloading && progress?.tier === m.tier}
-              <div class="bar"><span style="width:{progress.total ? (progress.done / progress.total) * 100 : 3}%"></span></div>
-              <div class="row"><span class="small muted">{progress.stage === "runtime" ? t("AI engine", "AI engine") : t("Model", "Model")}: {progress.total ? `${Math.floor((progress.done / progress.total) * 100)}% · ` : ""}{bytes(progress.done)} / {bytes(progress.total)}</span><span class="spacer"></span>
-                <button class="btn ghost small" onclick={() => api.aiInstall(m.tier, true)}>{t("Stop", "Roko")}</button></div>
+              {@const pctDone = progress.total ? Math.min(100, Math.floor((progress.done / progress.total) * 100)) : 0}
+              <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pctDone}><span style="width:{progress.total ? pctDone : 3}%"></span></div>
+              <div class="row"><span class="small muted">{progress.stage === "runtime" ? t("Step 1 of 2 · AI engine", "Step 1/2 · AI engine") : t("Step 2 of 2 · Model", "Step 2/2 · Model")}: {progress.total ? `${pctDone}% · ${bytes(progress.done)} / ${bytes(progress.total)}` : t("starting…", "shuru ho raha hai…")}</span><span class="spacer"></span>
+                <button class="btn ghost small" onclick={() => api.aiInstall(m.tier, true).catch((e) => toast(String(e), "warn"))}>{t("Stop", "Roko")}</button></div>
             {:else if m.installed}
               <div class="row">{#if !active}<button class="btn small primary" onclick={() => useModel(m.tier)}>{t("Use", "Use karein")}</button>{/if}
                 <button class="btn small ghost danger" onclick={() => (removing = m.tier)}><Icon name="trash" size={15} />{t("Remove", "Hatao")}</button></div>
             {:else}
-              <button class="btn small" class:primary={ai.recommended === m.tier} onclick={() => install(m.tier)} disabled={!!downloading}><Icon name="download" size={15} />{t("Download", "Download")}</button>
+              {#if progress?.stage === "error" && progress.tier === m.tier && progress.error}
+                <p class="small err selectable" role="alert">{t("Download failed: ", "Download nahi hua: ")}{progress.error}</p>
+              {/if}
+              <button class="btn small" class:primary={ai.recommended === m.tier} onclick={() => install(m.tier)} disabled={!!downloading}><Icon name="download" size={15} />{progress?.stage === "error" && progress.tier === m.tier ? t("Try again", "Dobara try karein") : t("Download", "Download")}</button>
             {/if}
           </div>
         {/each}
@@ -306,7 +332,7 @@
         <select bind:value={s.ai.unload_after_secs} onchange={save}><option value={60}>{t("1 min", "1 min")}</option><option value={120}>{t("2 min", "2 min")}</option><option value={300}>{t("5 min", "5 min")}</option><option value={900}>{t("15 min", "15 min")}</option></select></div>
     </section>
 
-    <section class="card sec" id="ai-api">
+    <section class="card sec" id="ai-api" hidden={current !== "ai-api"}>
       <div class="card-title"><Icon name="chat" /><h2>{t("Your own AI service", "Apni AI service")}</h2><span class="spacer"></span>
         {#if ai.provider === "api"}<span class="chip good">{t("In use", "Chalu")}</span>{/if}</div>
       <p class="muted small" style="margin-bottom:12px">{t("Use any OpenAI-compatible API instead of the model on this PC: OpenAI, Google Gemini, Groq, OpenRouter, or your own server (Ollama, LM Studio). Your key is stored encrypted for your Windows user and is never shown again or exported.", "PC wale model ki jagah koi bhi OpenAI-compatible API use karein: OpenAI, Google Gemini, Groq, OpenRouter, ya apna server (Ollama, LM Studio). Aapki key aapke Windows user ke liye encrypted rehti hai, dobara dikhai ya export nahi hoti.")}</p>
@@ -338,7 +364,7 @@
     </section>
   {/if}
 
-  <section class="card sec" id="backup">
+  <section class="card sec" id="backup" hidden={current !== "backup"}>
     <div class="card-title"><Icon name="bug" /><h2>{t("Backup and help", "Backup aur madad")}</h2></div>
     <div class="setting"><div><strong>{t("Copy settings to another PC", "Settings doosre PC par le jaayein")}</strong><p class="muted small">{t("Export gives you text to copy; Import takes it back.", "Export copy karne ke liye text deta hai; Import use wapas leta hai.")}</p></div>
       <div class="row"><button class="btn small" onclick={openExport}><Icon name="copy" size={14} />{t("Export", "Export")}</button><button class="btn small" onclick={() => (importText = "")}><Icon name="download" size={14} />{t("Import", "Import")}</button></div></div>
@@ -346,7 +372,7 @@
       <div class="row"><button class="btn small" onclick={() => api.openLogs().catch((e) => toast(String(e), "warn"))}>{t("Open logs", "Logs kholo")}</button><button class="btn small primary" onclick={openReport}><Icon name="bug" size={14} />{t("Report", "Report")}</button></div></div>
   </section>
 
-  <section class="card sec about-card" id="about">
+  <section class="card sec about-card" id="about" hidden={current !== "about"}>
     <div class="card-title"><Icon name="bird" /><h2>{t("About", "About")}</h2></div>
     <div class="row app-row">
       <div class="col" style="gap:2px"><strong>Sweeplark {ui.info?.version}{ui.info?.portable ? t(" · Portable", " · Portable") : ""}</strong>
@@ -368,7 +394,7 @@
     </div>
   </section>
 
-  <p class="muted small about">{ui.info?.name ?? "Sweeplark"} {ui.info?.version} · {ui.info?.tagline} · {t("No ads, no account, no tracking.", "Na ads, na account, na tracking.")}</p>
+  <p class="muted small about" hidden={current !== "about"}>{ui.info?.name ?? "Sweeplark"} {ui.info?.version} · {ui.info?.tagline} · {t("No ads, no account, no tracking.", "Na ads, na account, na tracking.")}</p>
 {/if}
 
 <Modal open={removing !== null} onclose={() => (removing = null)} title={t("Remove this AI model?", "Yeh AI model hatayein?")}>
@@ -396,6 +422,7 @@
   code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
 
   /* Jump bar: sticks to the top of the scrolling page and spans its full width. */
+  section[hidden], .about[hidden] { display: none !important; }
   .jump { position: sticky; top: 0; z-index: 4; display: flex; gap: 6px; flex-wrap: wrap; margin: 0 -36px 18px; padding: 10px 36px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
   .jump button { height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); cursor: pointer; font-size: 12.5px; font-weight: 560; white-space: nowrap; }
   .jump button:hover { background: var(--surface-3); }
@@ -419,11 +446,12 @@
   .seg button { border: 0; background: transparent; padding: 6px 14px; border-radius: 999px; cursor: pointer; font-weight: 560; color: var(--slate); white-space: nowrap; }
   .seg button.on { background: var(--surface); color: var(--teal-text); box-shadow: var(--shadow); }
 
-  .models { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 6px; }
+  .models { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 6px; }
   .model { display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface-2); }
   .model.active { border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
   .mname { font-size: 13px; color: var(--teal-text); font-weight: 600; }
   .warn { color: var(--amber-text); }
+  .err { color: var(--red-text, #b3261e); }
   .model .btn { align-self: flex-start; margin-top: auto; }
 
   .about { text-align: center; margin-top: 8px; }

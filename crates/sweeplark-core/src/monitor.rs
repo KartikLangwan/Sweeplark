@@ -79,14 +79,28 @@ impl Monitor {
         sys.refresh_cpu_all();
         sys.refresh_memory();
         // Name of the main graphics card for every vendor (NVML only knows NVIDIA).
-        let gpu_name = sysinfo::Gpus::new_with_refreshed_list().ok().and_then(|list| {
-            let names: Vec<String> = list
-                .iter()
-                .map(|g| [g.vendor(), g.model()].into_iter().flatten().collect::<Vec<_>>().join(" ").trim().to_string())
-                .filter(|n| !n.is_empty() && !n.to_lowercase().contains("basic display"))
-                .collect();
-            names.iter().find(|n| !n.to_lowercase().contains("intel")).or(names.first()).cloned()
-        });
+        let gpu_name = sysinfo::Gpus::new_with_refreshed_list()
+            .ok()
+            .and_then(|list| {
+                let names: Vec<String> = list
+                    .iter()
+                    .map(|g| {
+                        [g.vendor(), g.model()]
+                            .into_iter()
+                            .flatten()
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                            .trim()
+                            .to_string()
+                    })
+                    .filter(|n| !n.is_empty() && !n.to_lowercase().contains("basic display"))
+                    .collect();
+                names
+                    .iter()
+                    .find(|n| !n.to_lowercase().contains("intel"))
+                    .or(names.first())
+                    .cloned()
+            });
         Self {
             sys,
             networks: Networks::new_with_refreshed_list().ok(),
@@ -115,7 +129,9 @@ impl Monitor {
         let mut cpu_temp = None;
         if cfg!(windows) {
             // On Windows the generic sensors are ACPI thermal zones (motherboard), not the CPU.
-            let fresh = self.cpu_temp.is_some_and(|(t, _)| t.elapsed() < std::time::Duration::from_secs(5));
+            let fresh = self
+                .cpu_temp
+                .is_some_and(|(t, _)| t.elapsed() < std::time::Duration::from_secs(5));
             if !fresh {
                 self.cpu_temp = Some((Instant::now(), crate::platform::system::cpu_temp_sensor()));
             }
@@ -126,17 +142,38 @@ impl Monitor {
                 .iter()
                 .filter(|c| {
                     let l = c.label().to_lowercase();
-                    ["cpu", "package", "core", "tctl", "tdie"].iter().any(|w| l.contains(w))
+                    ["cpu", "package", "core", "tctl", "tdie"]
+                        .iter()
+                        .any(|w| l.contains(w))
                 })
                 .filter_map(|c| c.temperature())
                 .filter(|t| *t > 0.0 && *t < 130.0)
                 .reduce(f32::max);
         }
         let g = self.gpu.read();
+        // Task Manager's CPU figure is "Processor Utility" (it accounts for turbo and power
+        // saving), not raw busy time. The same counter gives the real current speed.
+        let cpu_percent = g
+            .cpu_utility
+            .map(|v| v.clamp(0.0, 100.0))
+            .unwrap_or_else(|| self.sys.global_cpu_usage());
+        let processes = match g.processes {
+            Some(n) => n,
+            None => {
+                self.sys.refresh_processes_specifics(
+                    ProcessesToUpdate::All,
+                    true,
+                    ProcessRefreshKind::nothing(),
+                );
+                self.sys.processes().len()
+            }
+        };
         LiveStats {
-            cpu_percent: self.sys.global_cpu_usage(),
+            cpu_percent,
             per_core: self.sys.cpus().iter().map(|c| c.usage()).collect(),
-            cpu_mhz: self.sys.cpus().first().map(|c| c.frequency()).unwrap_or(0),
+            cpu_mhz: g
+                .cpu_mhz
+                .unwrap_or_else(|| self.sys.cpus().first().map(|c| c.frequency()).unwrap_or(0)),
             cpu_temp,
             board_temp: g.thermal_zone,
             ram_used: self.sys.used_memory(),
@@ -152,7 +189,7 @@ impl Monitor {
             net_up_bps: (up as f64 / secs) as u64,
             disk_read_bps: g.disk_read,
             disk_write_bps: g.disk_write,
-            processes: self.sys.processes().len(),
+            processes,
         }
     }
 
@@ -160,11 +197,17 @@ impl Monitor {
     /// long pause) only sets a baseline, so a second one follows shortly after.
     fn refresh_procs(&mut self) {
         let kind = ProcessRefreshKind::nothing().with_cpu().with_memory();
-        let stale = self.last_procs.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(10));
-        self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+        let stale = self
+            .last_procs
+            .is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(10));
+        self.sys
+            .refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
         if stale {
-            std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.max(std::time::Duration::from_millis(400)));
-            self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+            std::thread::sleep(
+                sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.max(std::time::Duration::from_millis(400)),
+            );
+            self.sys
+                .refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
         }
         self.last_procs = Some(Instant::now());
     }
@@ -172,6 +215,7 @@ impl Monitor {
     /// Running apps grouped by name (all Chrome processes together), heaviest first.
     pub fn processes(&mut self) -> Vec<ProcessGroup> {
         self.refresh_procs();
+        let private = self.gpu.private_memory();
         let cores = self.sys.cpus().len().max(1) as f32;
         let mut map: HashMap<String, ProcessGroup> = HashMap::new();
         for (pid, p) in self.sys.processes() {
@@ -179,16 +223,22 @@ impl Monitor {
             if name.is_empty() || name.eq_ignore_ascii_case("System Idle Process") {
                 continue;
             }
-            let g = map.entry(name.to_lowercase()).or_insert_with(|| ProcessGroup {
-                system: is_system_process(&name),
-                name: name.trim_end_matches(".exe").to_string(),
-                pids: Vec::new(),
-                cpu_percent: 0.0,
-                memory_bytes: 0,
-            });
+            let g = map
+                .entry(name.to_lowercase())
+                .or_insert_with(|| ProcessGroup {
+                    system: is_system_process(&name),
+                    name: name.trim_end_matches(".exe").to_string(),
+                    pids: Vec::new(),
+                    cpu_percent: 0.0,
+                    memory_bytes: 0,
+                });
             g.pids.push(pid.as_u32());
             g.cpu_percent += p.cpu_usage() / cores;
-            g.memory_bytes += p.memory();
+            // Task Manager's Memory column is the private working set (shared pages are not counted twice).
+            g.memory_bytes += private
+                .get(&pid.as_u32())
+                .copied()
+                .unwrap_or_else(|| p.memory());
         }
         let mut list: Vec<ProcessGroup> = map.into_values().collect();
         list.sort_by_key(|g| std::cmp::Reverse(g.memory_bytes));
@@ -203,6 +253,7 @@ impl Monitor {
     /// Fresh process table for Boost.
     pub fn raw_processes(&mut self) -> Vec<ProcInfo> {
         self.refresh_procs();
+        let private = self.gpu.private_memory();
         let cores = self.sys.cpus().len().max(1) as f32;
         self.sys
             .processes()
@@ -212,7 +263,10 @@ impl Monitor {
                 parent: p.parent().map(|x| x.as_u32()),
                 name: p.name().to_string_lossy().into_owned(),
                 cpu: p.cpu_usage() / cores,
-                memory: p.memory(),
+                memory: private
+                    .get(&pid.as_u32())
+                    .copied()
+                    .unwrap_or_else(|| p.memory()),
             })
             .collect()
     }
@@ -236,9 +290,15 @@ impl Monitor {
     /// End every process of an app. Windows and Sweeplark's own processes are refused.
     pub fn end_app(&mut self, name: &str) -> crate::Result<u32> {
         if is_system_process(name) {
-            return Err(crate::Error::Other(format!("{name} is part of Windows and can't be ended")));
+            return Err(crate::Error::Other(format!(
+                "{name} is part of Windows and can't be ended"
+            )));
         }
-        self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+        self.sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing(),
+        );
         let own = self.own_tree();
         let want = name.to_lowercase();
         let mut n = 0;
@@ -253,7 +313,9 @@ impl Monitor {
         }
         crate::log::info(&format!("ended {name}: {n} processes"));
         if n == 0 {
-            return Err(crate::Error::Other(format!("could not end {name} (it may need administrator rights)")));
+            return Err(crate::Error::Other(format!(
+                "could not end {name} (it may need administrator rights)"
+            )));
         }
         Ok(n)
     }
@@ -269,6 +331,9 @@ struct GpuSample {
     thermal_zone: Option<f32>,
     disk_read: Option<u64>,
     disk_write: Option<u64>,
+    cpu_utility: Option<f32>,
+    cpu_mhz: Option<u64>,
+    processes: Option<usize>,
 }
 
 #[cfg(not(windows))]
@@ -285,14 +350,18 @@ mod gpu {
         pub fn per_process(&mut self) -> Vec<(u32, f32)> {
             Vec::new()
         }
+        pub fn private_memory(&mut self) -> std::collections::HashMap<u32, u64> {
+            std::collections::HashMap::new()
+        }
     }
 }
 
 #[cfg(windows)]
 mod gpu {
     use windows::Win32::System::Performance::{
-        PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW,
-        PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+        PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
+        PdhOpenQueryW,
     };
     use windows::core::{HSTRING, PCWSTR};
 
@@ -301,29 +370,50 @@ mod gpu {
     /// Windows performance counters (work for every GPU vendor, no admin needed).
     struct Pdh {
         query: PDH_HQUERY,
-        gpu_3d: PDH_HCOUNTER,
         gpu_all: PDH_HCOUNTER,
         vram: PDH_HCOUNTER,
         disk_read: PDH_HCOUNTER,
         disk_write: PDH_HCOUNTER,
         thermal: PDH_HCOUNTER,
+        cpu_utility: PDH_HCOUNTER,
+        cpu_perf: PDH_HCOUNTER,
+        cpu_freq: PDH_HCOUNTER,
+        proc_count: PDH_HCOUNTER,
+        private_ws: PDH_HCOUNTER,
     }
 
     impl Pdh {
+        /// A separate query that only reads per-process private memory, so asking for it never
+        /// disturbs the timing of the rate counters (CPU, GPU, disk) in the main query.
+        fn memory_only() -> Option<Self> {
+            Self::build(true)
+        }
+
         fn new() -> Option<Self> {
+            Self::build(false)
+        }
+
+        fn build(memory_only: bool) -> Option<Self> {
             unsafe {
                 let mut query = PDH_HQUERY::default();
                 if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
                     return None;
                 }
                 let add = |path: &str| {
+                    if memory_only && !path.contains("Process V2") {
+                        return PDH_HCOUNTER::default();
+                    }
                     let mut c = PDH_HCOUNTER::default();
                     let ok = PdhAddEnglishCounterW(query, &HSTRING::from(path), 0, &mut c) == 0;
                     if ok { c } else { PDH_HCOUNTER::default() }
                 };
                 let pdh = Pdh {
                     query,
-                    gpu_3d: add(r"\GPU Engine(*engtype_3D)\Utilization Percentage"),
+                    cpu_utility: add(r"\Processor Information(_Total)\% Processor Utility"),
+                    cpu_perf: add(r"\Processor Information(_Total)\% Processor Performance"),
+                    cpu_freq: add(r"\Processor Information(_Total)\Processor Frequency"),
+                    proc_count: add(r"\System\Processes"),
+                    private_ws: add(r"\Process V2(*)\Working Set - Private"),
                     gpu_all: add(r"\GPU Engine(*)\Utilization Percentage"),
                     vram: add(r"\GPU Adapter Memory(*)\Dedicated Usage"),
                     disk_read: add(r"\PhysicalDisk(_Total)\Disk Read Bytes/sec"),
@@ -336,7 +426,8 @@ mod gpu {
         }
 
         fn values(&self, counter: PDH_HCOUNTER) -> Option<Vec<f64>> {
-            self.named(counter).map(|v| v.into_iter().map(|(_, x)| x).collect())
+            self.named(counter)
+                .map(|v| v.into_iter().map(|(_, x)| x).collect())
         }
 
         /// All instance (name, value) pairs of a (wildcard) counter.
@@ -346,19 +437,40 @@ mod gpu {
             }
             unsafe {
                 let (mut size, mut count) = (0u32, 0u32);
-                if PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut size, &mut count, None) != PDH_MORE_DATA {
+                if PdhGetFormattedCounterArrayW(
+                    counter,
+                    PDH_FMT_DOUBLE,
+                    &mut size,
+                    &mut count,
+                    None,
+                ) != PDH_MORE_DATA
+                {
                     return None;
                 }
-                let items = (size as usize).div_ceil(std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>()).max(1);
+                let items = (size as usize)
+                    .div_ceil(std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>())
+                    .max(1);
                 let mut buf = vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); items];
-                if PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut size, &mut count, Some(buf.as_mut_ptr())) != 0 {
+                if PdhGetFormattedCounterArrayW(
+                    counter,
+                    PDH_FMT_DOUBLE,
+                    &mut size,
+                    &mut count,
+                    Some(buf.as_mut_ptr()),
+                ) != 0
+                {
                     return None;
                 }
                 Some(
                     buf.iter()
                         .take(count as usize)
                         .filter(|i| i.FmtValue.CStatus == 0)
-                        .map(|i| (i.szName.to_string().unwrap_or_default(), i.FmtValue.Anonymous.doubleValue))
+                        .map(|i| {
+                            (
+                                i.szName.to_string().unwrap_or_default(),
+                                i.FmtValue.Anonymous.doubleValue,
+                            )
+                        })
                         .collect(),
                 )
             }
@@ -377,20 +489,70 @@ mod gpu {
         }
     }
 
+    /// Engine type of a GPU Engine instance name (`..._engtype_3D`), or "".
+    fn engine_type(name: &str) -> &str {
+        name.rsplit("engtype_")
+            .next()
+            .filter(|_| name.contains("engtype_"))
+            .unwrap_or("")
+    }
+
     pub struct GpuReader {
         pdh: Option<Pdh>,
+        mem: Option<Pdh>,
         nvml: Option<nvml_wrapper::Nvml>,
+        /// Private memory per process id, kept for a second so the several callers of one
+        /// refresh (list, Boost) do not each query it again.
+        mem_cache: Option<(std::time::Instant, std::collections::HashMap<u32, u64>)>,
     }
 
     impl GpuReader {
         pub fn new() -> Self {
             // NVML ships with the NVIDIA driver; on other PCs this simply fails.
-            Self { pdh: Pdh::new(), nvml: nvml_wrapper::Nvml::init().ok() }
+            let mem = Pdh::memory_only();
+            if let Some(m) = &mem {
+                unsafe {
+                    PdhCollectQueryData(m.query);
+                }
+            }
+            Self {
+                pdh: Pdh::new(),
+                mem,
+                nvml: nvml_wrapper::Nvml::init().ok(),
+                mem_cache: None,
+            }
         }
 
-        /// GPU use per process id (all engines), from instance names like `pid_1234_luid_..._engtype_3D`.
+        /// Private working set per process id: what Task Manager shows in its Memory column
+        /// (shared pages are not counted for every process). Empty when Windows has no such
+        /// counter (before Windows 10 2004); callers then fall back to the working set.
+        pub fn private_memory(&mut self) -> std::collections::HashMap<u32, u64> {
+            if let Some((t, m)) = &self.mem_cache
+                && t.elapsed() < std::time::Duration::from_secs(1)
+            {
+                return m.clone();
+            }
+            let mut map = std::collections::HashMap::new();
+            if let Some(m) = &self.mem {
+                unsafe {
+                    PdhCollectQueryData(m.query);
+                }
+                // Instance names look like "chrome:1234" (program:process id).
+                for (name, v) in m.named(m.private_ws).unwrap_or_default() {
+                    if let Some(pid) = name.rsplit(':').next().and_then(|n| n.parse::<u32>().ok()) {
+                        *map.entry(pid).or_insert(0u64) += v.max(0.0) as u64;
+                    }
+                }
+            }
+            self.mem_cache = Some((std::time::Instant::now(), map.clone()));
+            map
+        }
+
+        /// GPU use per process id, as Task Manager shows it: the busiest engine of the process.
         pub fn per_process(&mut self) -> Vec<(u32, f32)> {
-            let Some(p) = &self.pdh else { return Vec::new() };
+            let Some(p) = &self.pdh else {
+                return Vec::new();
+            };
             // Utilization is a rate between two collections: give it half a second, not the
             // few milliseconds since the last read.
             unsafe {
@@ -400,13 +562,28 @@ mod gpu {
             unsafe {
                 PdhCollectQueryData(p.query);
             }
-            let mut map: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
+            // Add up each engine type (3D, Copy, Video ...) of a process, then take the busiest.
+            let mut per: std::collections::HashMap<(u32, String), f64> =
+                std::collections::HashMap::new();
             for (name, v) in p.named(p.gpu_all).unwrap_or_default() {
-                if let Some(pid) = name.strip_prefix("pid_").and_then(|r| r.split('_').next()).and_then(|n| n.parse().ok()) {
-                    *map.entry(pid).or_default() += v;
+                if let Some(pid) = name
+                    .strip_prefix("pid_")
+                    .and_then(|r| r.split('_').next())
+                    .and_then(|n| n.parse::<u32>().ok())
+                {
+                    *per.entry((pid, engine_type(&name).to_string()))
+                        .or_default() += v;
                 }
             }
-            map.into_iter().filter(|(_, v)| *v > 0.5).map(|(k, v)| (k, v.min(100.0) as f32)).collect()
+            let mut best: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
+            for ((pid, _), v) in per {
+                let e = best.entry(pid).or_default();
+                *e = e.max(v);
+            }
+            best.into_iter()
+                .filter(|(_, v)| *v > 0.5)
+                .map(|(k, v)| (k, v.min(100.0) as f32))
+                .collect()
         }
 
         pub fn read(&mut self) -> GpuSample {
@@ -415,31 +592,70 @@ mod gpu {
                 unsafe {
                     PdhCollectQueryData(p.query);
                 }
-                // Sum 3D use per graphics adapter (instance names carry "luid_..."), then take the
-                // busiest adapter: adding an integrated and a dedicated GPU together is meaningless.
-                s.usage = p.named(p.gpu_3d).map(|items| {
-                    let mut per: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+                let one = |c: PDH_HCOUNTER| p.values(c).and_then(|v| v.first().copied());
+                s.cpu_utility = one(p.cpu_utility).map(|v| v as f32);
+                // Speed now = nominal speed x "% Processor Performance" (what Task Manager shows).
+                if let (Some(f), Some(perf)) = (one(p.cpu_freq), one(p.cpu_perf))
+                    && f > 0.0
+                    && perf > 0.0
+                {
+                    s.cpu_mhz = Some((f * perf / 100.0).round() as u64);
+                }
+                s.processes = one(p.proc_count).filter(|n| *n >= 1.0).map(|n| n as usize);
+                // Like Task Manager: per graphics adapter, the busiest engine type (3D, Copy,
+                // Video decode ...); then the busiest adapter. Adding an integrated and a
+                // dedicated GPU together would be meaningless.
+                s.usage = p.named(p.gpu_all).map(|items| {
+                    let mut per: std::collections::HashMap<(String, String), f64> =
+                        std::collections::HashMap::new();
                     for (name, v) in items {
-                        let luid = name.split("_phys").next().and_then(|a| a.split("luid_").nth(1)).unwrap_or("").to_string();
-                        *per.entry(luid).or_default() += v;
+                        let luid = name
+                            .split("_phys")
+                            .next()
+                            .and_then(|a| a.split("luid_").nth(1))
+                            .unwrap_or("")
+                            .to_string();
+                        *per.entry((luid, engine_type(&name).to_string()))
+                            .or_default() += v;
                     }
                     per.values().copied().fold(0.0, f64::max).min(100.0) as f32
                 });
-                s.vram_used = p.values(p.vram).map(|v| v.iter().sum::<f64>() as u64);
-                s.disk_read = p.values(p.disk_read).and_then(|v| v.first().copied()).map(|v| v as u64);
-                s.disk_write = p.values(p.disk_write).and_then(|v| v.first().copied()).map(|v| v as u64);
+                // The dedicated card holds the most video memory: take that adapter, do not add them up.
+                s.vram_used = p
+                    .values(p.vram)
+                    .and_then(|v| v.into_iter().reduce(f64::max))
+                    .map(|v| v as u64);
+                s.disk_read = p
+                    .values(p.disk_read)
+                    .and_then(|v| v.first().copied())
+                    .map(|v| v as u64);
+                s.disk_write = p
+                    .values(p.disk_write)
+                    .and_then(|v| v.first().copied())
+                    .map(|v| v as u64);
                 // Thermal zones report Kelvin.
                 s.thermal_zone = p
                     .values(p.thermal)
-                    .and_then(|v| v.into_iter().map(|k| k - 273.15).filter(|c| *c > 1.0 && *c < 130.0).reduce(f64::max))
+                    .and_then(|v| {
+                        v.into_iter()
+                            .map(|k| k - 273.15)
+                            .filter(|c| *c > 1.0 && *c < 130.0)
+                            .reduce(f64::max)
+                    })
                     .map(|c| c as f32);
             }
             if let Some(nvml) = &self.nvml
                 && let Ok(dev) = nvml.device_by_index(0)
             {
                 s.name = dev.name().ok();
-                s.temp = dev.temperature(nvml_wrapper::enum_wrappers::device::TemperatureSensor::Gpu).ok().map(|t| t as f32);
-                if let Ok(u) = dev.utilization_rates() {
+                s.temp = dev
+                    .temperature(nvml_wrapper::enum_wrappers::device::TemperatureSensor::Gpu)
+                    .ok()
+                    .map(|t| t as f32);
+                // Windows' own counter matches Task Manager; the driver's figure is only a fallback.
+                if s.usage.is_none()
+                    && let Ok(u) = dev.utilization_rates()
+                {
                     s.usage = Some(u.gpu as f32);
                 }
                 if let Ok(m) = dev.memory_info() {

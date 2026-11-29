@@ -130,9 +130,20 @@ export interface Settings {
   check_updates: boolean;
   skipped_version: string | null;
   boost: { never: string[]; auto_game: boolean; ram_guard: boolean; ram_guard_percent: number };
+  auto: AutoSettings;
   restore_point_before_tweaks: boolean;
   rev: number;
 }
+export interface AutoSettings {
+  enabled: boolean; interval_minutes: number; ram_limit_percent: number; free_ram: boolean; clean_junk: boolean;
+  cleaners: string[]; notify: boolean; eco_cpu: boolean; cpu_limit_percent: number; use_ai: boolean; ai_tier: Tier | null;
+}
+export interface AutoStatus {
+  last_at: string | null; last_ram_percent: number | null; last_ram_freed: number; last_junk_freed: number; last_eco_apps: number;
+  total_ram_freed: number; total_junk_freed: number; runs: number; running: boolean; next_in_secs: number | null;
+  last_error: string | null;
+}
+export interface CleanerInfo { id: string; name: string; description: string }
 export interface AppInfo {
   name: string; tagline: string; tagline_hi: string; version: string; is_admin: boolean; os: string;
   developer: string; developer_title: string; developer_tagline: string; developer_url: string; repo: string; portable: boolean;

@@ -34,7 +34,9 @@ fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> CmdResult<T> + Send + 'static) -> CmdResult<T> {
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> CmdResult<T> + Send + 'static,
+) -> CmdResult<T> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(err)?
 }
 
@@ -54,7 +56,15 @@ pub fn progress_emitter(app: &AppHandle, job: &str) -> impl FnMut(u64, u64, &str
     move |done, total, text| {
         if last.elapsed() >= std::time::Duration::from_millis(150) || (total > 0 && done >= total) {
             last = std::time::Instant::now();
-            let _ = app.emit("job-progress", JobProgress { job: job.clone(), done, total, text: text.to_string() });
+            let _ = app.emit(
+                "job-progress",
+                JobProgress {
+                    job: job.clone(),
+                    done,
+                    total,
+                    text: text.to_string(),
+                },
+            );
         }
     }
 }
@@ -88,7 +98,11 @@ fn own_ledger(app: &AppHandle) -> CmdResult<Ledger> {
 }
 
 fn settings_of(app: &AppHandle) -> Settings {
-    app.state::<AppState>().settings.lock().map(|s| s.clone()).unwrap_or_default()
+    app.state::<AppState>()
+        .settings
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default()
 }
 
 #[derive(Serialize)]
@@ -134,7 +148,10 @@ pub async fn get_health(slow: bool) -> CmdResult<HealthSnapshot> {
 pub async fn scan(app: AppHandle, expert: bool, privacy: bool) -> CmdResult<ScanReport> {
     blocking(move || {
         let s = settings_of(&app);
-        let ctx = ScanContext::system(&s);
+        let mut ctx = ScanContext::system(&s);
+        // Manual cleaning lets the user pick anything: items that need administrator are
+        // scanned too, and any file Windows refuses to delete is reported with its error.
+        ctx.is_admin = true;
         let mut opts = ScanOptions::from_settings(&s);
         if expert && s.trust_level == TrustLevel::Expert {
             opts.max_risk = Risk::Expert;
@@ -149,16 +166,56 @@ pub async fn scan(app: AppHandle, expert: bool, privacy: bool) -> CmdResult<Scan
 }
 
 #[tauri::command]
-pub async fn clean(app: AppHandle, ids: Vec<String>, confirmed: bool, approved_files: Vec<String>) -> CmdResult<CleanReport> {
+pub async fn clean(
+    app: AppHandle,
+    ids: Vec<String>,
+    confirmed: bool,
+    approved_files: Vec<String>,
+    force: bool,
+) -> CmdResult<CleanReport> {
     blocking(move || {
         let state = app.state::<AppState>();
         let s = settings_of(&app);
-        let report = state.last_scan.lock().map_err(err)?.clone().ok_or("Run a scan first")?;
+        let mut report = state
+            .last_scan
+            .lock()
+            .map_err(err)?
+            .clone()
+            .ok_or("Run a scan first")?;
+        // "Clean anyway": the user chose items whose app is running. Windows still keeps any
+        // file that is really in use, and those are counted and reported.
+        if force {
+            for c in report
+                .cleaners
+                .iter_mut()
+                .filter(|c| matches!(c.status, cleaner::PreviewStatus::AppRunning { .. }))
+            {
+                c.status = cleaner::PreviewStatus::Ready;
+            }
+        }
+        let procs = if force {
+            ProcessList::default()
+        } else {
+            ProcessList::current()
+        };
         let guard = sweeplark_core::safety::SafetyGuard::for_current_user(s.whitelist.clone());
-        let approved: Vec<std::path::PathBuf> = approved_files.into_iter().map(Into::into).collect();
+        let approved: Vec<std::path::PathBuf> =
+            approved_files.into_iter().map(Into::into).collect();
         let ledger = own_ledger(&app)?;
-        let res = logged("clean", cleaner::clean(&report, &ids, confirmed, &approved, &guard, &ProcessList::current(), &state.rules, Some(&ledger))
-            .map_err(err))?;
+        let res = logged(
+            "clean",
+            cleaner::clean(
+                &report,
+                &ids,
+                confirmed,
+                &approved,
+                &guard,
+                &procs,
+                &state.rules,
+                Some(&ledger),
+            )
+            .map_err(err),
+        )?;
         *state.last_scan.lock().map_err(err)? = None;
         Ok(res)
     })
@@ -170,7 +227,12 @@ pub async fn startup_list(app: AppHandle) -> CmdResult<Vec<StartupItem>> {
     blocking(move || {
         let lang = settings_of(&app).language;
         let known = KnownApps::builtin().with_lang(lang);
-        let mut items = startup::list(system_registry().as_ref(), &StartupFolders::system(), &known).map_err(err)?;
+        let mut items = startup::list(
+            system_registry().as_ref(),
+            &StartupFolders::system(),
+            &known,
+        )
+        .map_err(err)?;
         items.extend(startup::logon_tasks(&known));
         items.sort_by_key(|i| i.name.to_lowercase());
         Ok(items)
@@ -183,14 +245,29 @@ pub async fn startup_set(app: AppHandle, id: String, enabled: bool) -> CmdResult
     blocking(move || {
         let reg = system_registry();
         let known = KnownApps::builtin();
-        let mut items = startup::list(reg.as_ref(), &StartupFolders::system(), &known).map_err(err)?;
+        let mut items =
+            startup::list(reg.as_ref(), &StartupFolders::system(), &known).map_err(err)?;
         if id.starts_with("task:") {
             items.extend(startup::logon_tasks(&known));
         }
-        let item = items.iter().find(|i| i.id == id).ok_or("Startup item not found")?;
+        let item = items
+            .iter()
+            .find(|i| i.id == id)
+            .ok_or("Startup item not found")?;
         let state = app.state::<AppState>();
         let ledger = state.ledger.lock().map_err(err)?;
-        logged("startup", startup::set_enabled_recorded(reg.as_ref(), &ledger, item, enabled, system::is_admin(), settings_of(&app).language).map_err(err))
+        logged(
+            "startup",
+            startup::set_enabled_recorded(
+                reg.as_ref(),
+                &ledger,
+                item,
+                enabled,
+                system::is_admin(),
+                settings_of(&app).language,
+            )
+            .map_err(err),
+        )
     })
     .await
 }
@@ -206,22 +283,36 @@ pub async fn history(app: AppHandle, limit: usize) -> CmdResult<History> {
     blocking(move || {
         let state = app.state::<AppState>();
         let ledger = state.ledger.lock().map_err(err)?;
-        Ok(History { summary: ledger.summary().map_err(err)?, rows: ledger.list(limit).map_err(err)? })
+        Ok(History {
+            summary: ledger.summary().map_err(err)?,
+            rows: ledger.list(limit).map_err(err)?,
+        })
     })
     .await
 }
 
 #[tauri::command]
 pub async fn undo(app: AppHandle, id: i64) -> CmdResult<ChangeRecord> {
-    blocking(move || logged("undo", app.state::<AppState>().ledger.lock().map_err(err)?.undo(id, system_registry().as_ref()).map_err(err)))
-        .await
+    blocking(move || {
+        logged(
+            "undo",
+            app.state::<AppState>()
+                .ledger
+                .lock()
+                .map_err(err)?
+                .undo(id, system_registry().as_ref())
+                .map_err(err),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn optimize_plan(app: AppHandle) -> CmdResult<OptimizePlan> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let plan = optimize::plan(&state.rules, &settings_of(&app), system_registry().as_ref()).map_err(err)?;
+        let plan = optimize::plan(&state.rules, &settings_of(&app), system_registry().as_ref())
+            .map_err(err)?;
         *state.last_plan.lock().map_err(err)? = Some(plan.clone());
         Ok(plan)
     })
@@ -233,9 +324,15 @@ pub async fn optimize_apply(app: AppHandle) -> CmdResult<OptimizeReport> {
     blocking(move || {
         let state = app.state::<AppState>();
         // Kept until it worked, so a failed attempt can simply be tried again.
-        let plan = state.last_plan.lock().map_err(err)?.clone().ok_or("Run a scan first")?;
+        let plan = state
+            .last_plan
+            .lock()
+            .map_err(err)?
+            .clone()
+            .ok_or("Run a scan first")?;
         let ledger = own_ledger(&app)?;
-        let report = optimize::apply(&plan, &state.rules, &settings_of(&app), &ledger).map_err(err)?;
+        let report =
+            optimize::apply(&plan, &state.rules, &settings_of(&app), &ledger).map_err(err)?;
         *state.last_plan.lock().map_err(err)? = None;
         Ok(report)
     })
@@ -290,7 +387,8 @@ pub fn settings_export(state: State<'_, AppState>) -> CmdResult<String> {
 #[tauri::command]
 pub async fn settings_import(app: AppHandle, json: String) -> CmdResult<Settings> {
     blocking(move || {
-        let parsed: Settings = serde_json::from_str(json.trim()).map_err(|e| format!("Not valid Sweeplark settings: {e}"))?;
+        let parsed: Settings = serde_json::from_str(json.trim())
+            .map_err(|e| format!("Not valid Sweeplark settings: {e}"))?;
         let mut parsed = parsed.sanitized();
         let state = app.state::<AppState>();
         {
@@ -331,16 +429,37 @@ pub async fn inbox_list(app: AppHandle) -> CmdResult<Inbox> {
 
 #[tauri::command]
 pub async fn inbox_read(app: AppHandle, id: Option<i64>) -> CmdResult<()> {
-    blocking(move || app.state::<AppState>().store.lock().map_err(err)?.mark_read(id).map_err(err)).await
+    blocking(move || {
+        app.state::<AppState>()
+            .store
+            .lock()
+            .map_err(err)?
+            .mark_read(id)
+            .map_err(err)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn approvals_list(app: AppHandle) -> CmdResult<Vec<Approval>> {
-    blocking(move || app.state::<AppState>().store.lock().map_err(err)?.pending_approvals().map_err(err)).await
+    blocking(move || {
+        app.state::<AppState>()
+            .store
+            .lock()
+            .map_err(err)?
+            .pending_approvals()
+            .map_err(err)
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn approval_decide(app: AppHandle, id: i64, approve: bool, files: Vec<String>) -> CmdResult<Option<CleanReport>> {
+pub async fn approval_decide(
+    app: AppHandle,
+    id: i64,
+    approve: bool,
+    files: Vec<String>,
+) -> CmdResult<Option<CleanReport>> {
     let res = blocking({
         let app = app.clone();
         move || {
@@ -348,12 +467,22 @@ pub async fn approval_decide(app: AppHandle, id: i64, approve: bool, files: Vec<
             // Check and mark in one step (under the lock), so a double click can't run it twice.
             let approval = {
                 let store = state.store.lock().map_err(err)?;
-                let a = store.approval(id).map_err(err)?.ok_or("Request not found")?;
+                let a = store
+                    .approval(id)
+                    .map_err(err)?
+                    .ok_or("Request not found")?;
                 if a.status != ApprovalStatus::Pending {
                     return Err("This request was already decided".into());
                 }
                 store
-                    .set_approval_status(id, if approve { ApprovalStatus::Approved } else { ApprovalStatus::Declined })
+                    .set_approval_status(
+                        id,
+                        if approve {
+                            ApprovalStatus::Approved
+                        } else {
+                            ApprovalStatus::Declined
+                        },
+                    )
                     .map_err(err)?;
                 a
             };
@@ -368,7 +497,10 @@ pub async fn approval_decide(app: AppHandle, id: i64, approve: bool, files: Vec<
                 Ok(report) => Ok(Some(report)),
                 Err(e) => {
                     // Nothing was done: let the user try again.
-                    let _ = state.store.lock().map(|st| st.set_approval_status(id, ApprovalStatus::Pending));
+                    let _ = state
+                        .store
+                        .lock()
+                        .map(|st| st.set_approval_status(id, ApprovalStatus::Pending));
                     Err(e.to_string())
                 }
             }
@@ -406,7 +538,11 @@ pub struct AiStatus {
 }
 
 fn api_key_path(app: &AppHandle) -> std::path::PathBuf {
-    app.state::<AppState>().paths.data_dir.join("ai").join("api_key.bin")
+    app.state::<AppState>()
+        .paths
+        .data_dir
+        .join("ai")
+        .join("api_key.bin")
 }
 
 #[tauri::command]
@@ -477,13 +613,24 @@ pub fn ai_install(app: AppHandle, tier: Tier, cancel: bool) -> CmdResult<()> {
             if !state.ai.install_state().runtime_installed {
                 let gpu = s.ai.use_gpu && health::snapshot(false).has_dedicated_gpu();
                 let mut last = 0u64;
-                runtime::install_runtime(&state.ai.paths, &state.ai.catalog, gpu, &mut |done, total| {
-                    if done - last > 512 * 1024 || done == total {
-                        last = done;
-                        emit(InstallProgress { stage: "runtime".into(), tier: Some(tier), done, total, error: None });
-                    }
-                    !state.ai.cancelled()
-                })
+                runtime::install_runtime(
+                    &state.ai.paths,
+                    &state.ai.catalog,
+                    gpu,
+                    &mut |done, total| {
+                        if done - last > 512 * 1024 || done == total {
+                            last = done;
+                            emit(InstallProgress {
+                                stage: "runtime".into(),
+                                tier: Some(tier),
+                                done,
+                                total,
+                                error: None,
+                            });
+                        }
+                        !state.ai.cancelled()
+                    },
+                )
                 .map_err(err)?;
             }
             let spec = state.ai.catalog.get(tier).clone();
@@ -491,7 +638,13 @@ pub fn ai_install(app: AppHandle, tier: Tier, cancel: bool) -> CmdResult<()> {
             runtime::install_model(&state.ai.paths, &spec, &mut |done, total| {
                 if done - last > 2 * 1024 * 1024 || done == total {
                     last = done;
-                    emit(InstallProgress { stage: "model".into(), tier: Some(tier), done, total, error: None });
+                    emit(InstallProgress {
+                        stage: "model".into(),
+                        tier: Some(tier),
+                        done,
+                        total,
+                        error: None,
+                    });
                 }
                 !state.ai.cancelled()
             })
@@ -505,11 +658,23 @@ pub fn ai_install(app: AppHandle, tier: Tier, cancel: bool) -> CmdResult<()> {
                     st.ai.tier = Some(tier);
                 });
                 sweeplark_core::log::info(&format!("AI model installed: {tier:?}"));
-                emit(InstallProgress { stage: "done".into(), tier: Some(tier), done: 1, total: 1, error: None });
+                emit(InstallProgress {
+                    stage: "done".into(),
+                    tier: Some(tier),
+                    done: 1,
+                    total: 1,
+                    error: None,
+                });
             }
             Err(e) => {
                 sweeplark_core::log::warn(&format!("AI install failed: {e}"));
-                emit(InstallProgress { stage: "error".into(), tier: Some(tier), done: 0, total: 0, error: Some(e) })
+                emit(InstallProgress {
+                    stage: "error".into(),
+                    tier: Some(tier),
+                    done: 0,
+                    total: 0,
+                    error: Some(e),
+                })
             }
         }
     });
@@ -524,7 +689,12 @@ pub async fn ai_remove(app: AppHandle, tier: Tier) -> CmdResult<()> {
             state.ai.unload();
         }
         runtime::remove_model(&state.ai.paths, state.catalog.get(tier)).map_err(err)?;
-        if state.settings.lock().map(|s| s.ai.tier == Some(tier)).unwrap_or(false) {
+        if state
+            .settings
+            .lock()
+            .map(|s| s.ai.tier == Some(tier))
+            .unwrap_or(false)
+        {
             update_settings(&app, |s| {
                 s.ai.enabled = false;
                 s.ai.tier = None;
@@ -556,11 +726,20 @@ impl PcSource for RealPc {
     fn scan(&self) -> Option<ScanReport> {
         let s = settings_of(&self.app);
         let ctx = ScanContext::system(&s);
-        Some(cleaner::scan(&self.app.state::<AppState>().rules, &ctx, &ScanOptions::from_settings(&s)))
+        Some(cleaner::scan(
+            &self.app.state::<AppState>().rules,
+            &ctx,
+            &ScanOptions::from_settings(&s),
+        ))
     }
     fn startup(&self) -> Vec<StartupItem> {
         let lang = settings_of(&self.app).language;
-        startup::list(system_registry().as_ref(), &StartupFolders::system(), &KnownApps::builtin().with_lang(lang)).unwrap_or_default()
+        startup::list(
+            system_registry().as_ref(),
+            &StartupFolders::system(),
+            &KnownApps::builtin().with_lang(lang),
+        )
+        .unwrap_or_default()
     }
     fn history(&self) -> Option<(LedgerSummary, Vec<ChangeRecord>)> {
         let state = self.app.state::<AppState>();
@@ -570,7 +749,9 @@ impl PcSource for RealPc {
     fn tweaks(&self) -> Vec<sweeplark_core::tweaks::TweakState> {
         let state = self.app.state::<AppState>();
         let c = crate::pc::ctx(&self.app);
-        let Ok(ledger) = state.ledger.lock() else { return Vec::new() };
+        let Ok(ledger) = state.ledger.lock() else {
+            return Vec::new();
+        };
         sweeplark_core::tweaks::states(&state.tweaks, system_registry().as_ref(), &ledger, &c)
     }
     fn live(&self) -> Option<sweeplark_core::monitor::LiveStats> {
@@ -587,7 +768,10 @@ impl PcSource for RealPc {
     }
     fn folder(&self, path: &std::path::Path) -> Option<sweeplark_core::storage::StorageReport> {
         // Read-only walk with a short time limit, so a chat answer never waits long.
-        Some(sweeplark_core::storage::analyze(path, std::time::Duration::from_secs(20)))
+        Some(sweeplark_core::storage::analyze(
+            path,
+            std::time::Duration::from_secs(20),
+        ))
     }
     fn hardware(&self) -> Vec<(String, String)> {
         sweeplark_core::tools::hardware_info().items
@@ -607,7 +791,11 @@ impl PcSource for RealPc {
             if s.boost.auto_game { "on" } else { "off" },
             if s.boost.ram_guard { "on" } else { "off" },
             s.boost.ram_guard_percent,
-            if s.restore_point_before_tweaks { "on" } else { "off" },
+            if s.restore_point_before_tweaks {
+                "on"
+            } else {
+                "off"
+            },
             s.whitelist.len(),
             s.ai.provider,
             if s.ai.tool_calling { "on" } else { "off" },
@@ -630,7 +818,11 @@ pub struct ChatTurn {
 
 /// The user's API as a client, when it is switched on and complete.
 fn api_client(app: &AppHandle, s: &Settings) -> Option<(ai::client::LlamaClient, ai::ModelInfo)> {
-    if !s.ai.enabled || s.ai.provider != sweeplark_core::settings::AiProvider::Api || s.ai.api.base_url.is_empty() || s.ai.api.model.is_empty() {
+    if !s.ai.enabled
+        || s.ai.provider != sweeplark_core::settings::AiProvider::Api
+        || s.ai.api.base_url.is_empty()
+        || s.ai.api.model.is_empty()
+    {
         return None;
     }
     let key = ai::secret::load(&api_key_path(app));
@@ -646,7 +838,12 @@ fn api_client(app: &AppHandle, s: &Settings) -> Option<(ai::client::LlamaClient,
 }
 
 #[tauri::command]
-pub async fn ai_chat(app: AppHandle, question: String, history: Vec<ChatTurn>, on_event: Channel<ChatEvent>) -> CmdResult<AssistantReply> {
+pub async fn ai_chat(
+    app: AppHandle,
+    question: String,
+    history: Vec<ChatTurn>,
+    on_event: Channel<ChatEvent>,
+) -> CmdResult<AssistantReply> {
     blocking(move || {
         let state = app.state::<AppState>();
         let s = settings_of(&app);
@@ -655,23 +852,55 @@ pub async fn ai_chat(app: AppHandle, question: String, history: Vec<ChatTurn>, o
         let history: Vec<ChatMessage> = history
             .into_iter()
             .filter(|t| t.role == "user" || t.role == "assistant")
-            .map(|t| ChatMessage { role: t.role, content: t.content.chars().take(2000).collect() })
+            .map(|t| ChatMessage {
+                role: t.role,
+                content: t.content.chars().take(2000).collect(),
+            })
             .collect();
         let question: String = question.chars().take(2000).collect();
-        let _ = on_event.send(ChatEvent::Status(s.language.pick("Checking your PC…", "PC ki jaankari dekh raha hoon…").into()));
+        let _ = on_event.send(ChatEvent::Status(
+            s.language
+                .pick("Checking your PC…", "PC ki jaankari dekh raha hoon…")
+                .into(),
+        ));
         let mut stream = |piece: &str| on_event.send(ChatEvent::Token(piece.to_string())).is_ok();
         if let Some((client, info)) = api_client(&app, &s) {
-            let _ = on_event.send(ChatEvent::Status(s.language.pick("Asking your AI service…", "Aapki AI service se pooch raha hoon…").into()));
-            return Ok(ai::answer(&question, &history, &facts, Some((&client, &info)), &mut stream));
+            let _ = on_event.send(ChatEvent::Status(
+                s.language
+                    .pick(
+                        "Asking your AI service…",
+                        "Aapki AI service se pooch raha hoon…",
+                    )
+                    .into(),
+            ));
+            return Ok(ai::answer(
+                &question,
+                &history,
+                &facts,
+                Some((&client, &info)),
+                &mut stream,
+            ));
         }
         if s.ai.provider == sweeplark_core::settings::AiProvider::Local
             && let Some(spec) = state.ai.usable_spec(&s)
         {
             if !state.ai.is_loaded() {
-                let _ = on_event.send(ChatEvent::Status(s.language.pick("Loading the AI model…", "AI model load ho raha hai…").into()));
+                let _ = on_event.send(ChatEvent::Status(
+                    s.language
+                        .pick("Loading the AI model…", "AI model load ho raha hai…")
+                        .into(),
+                ));
             }
             let info = ai::ModelInfo::from_spec(&spec, s.ai.tool_calling);
-            if let Ok(reply) = state.ai.with_model(&s, |client, _| ai::answer(&question, &history, &facts, Some((client, &info)), &mut stream)) {
+            if let Ok(reply) = state.ai.with_model(&s, |client, _| {
+                ai::answer(
+                    &question,
+                    &history,
+                    &facts,
+                    Some((client, &info)),
+                    &mut stream,
+                )
+            }) {
                 return Ok(reply);
             }
         }
@@ -685,7 +914,9 @@ pub async fn ai_chat(app: AppHandle, question: String, history: Vec<ChatTurn>, o
 #[tauri::command]
 pub fn ai_warmup(app: AppHandle) {
     let s = settings_of(&app);
-    if s.ai.provider != sweeplark_core::settings::AiProvider::Local || app.state::<AppState>().ai.usable_spec(&s).is_none() {
+    if s.ai.provider != sweeplark_core::settings::AiProvider::Local
+        || app.state::<AppState>().ai.usable_spec(&s).is_none()
+    {
         return;
     }
     std::thread::spawn(move || {
@@ -713,7 +944,9 @@ pub async fn ai_api_models(app: AppHandle, base_url: String) -> CmdResult<Vec<St
     blocking(move || {
         let base = ai::providers::normalize_base_url(&base_url)?;
         let key = ai::secret::load(&api_key_path(&app));
-        ai::client::LlamaClient::remote(&base, key, "").list_models().map_err(err)
+        ai::client::LlamaClient::remote(&base, key, "")
+            .list_models()
+            .map_err(err)
     })
     .await
 }
@@ -726,7 +959,9 @@ pub async fn ai_api_test(app: AppHandle, base_url: String, model: String) -> Cmd
         let key = ai::secret::load(&api_key_path(&app));
         let client = ai::client::LlamaClient::remote(&base, key, &model);
         let msgs = [ChatMessage::user("Reply with the single word: OK")];
-        let reply = client.chat(&msgs, &ai::client::Sampling::default().with_max(16)).map_err(err)?;
+        let reply = client
+            .chat(&msgs, &ai::client::Sampling::default().with_max(16))
+            .map_err(err)?;
         Ok(reply.trim().chars().take(80).collect())
     })
     .await
@@ -753,18 +988,51 @@ pub async fn ai_apply(app: AppHandle, action: ai::actions::ProposedAction) -> Cm
                 Ok(())
             })
             .await?;
-            let r = clean(app, cleaner_ids, true, Vec::new()).await?;
-            Ok(lang.pick(&format!("Cleaned {}", sweeplark_core::util::format_bytes(r.freed_bytes)), &format!("{} saaf kiya", sweeplark_core::util::format_bytes(r.freed_bytes))).to_string())
+            let r = clean(app, cleaner_ids, true, Vec::new(), false).await?;
+            Ok(lang
+                .pick(
+                    &format!(
+                        "Cleaned {}",
+                        sweeplark_core::util::format_bytes(r.freed_bytes)
+                    ),
+                    &format!(
+                        "{} saaf kiya",
+                        sweeplark_core::util::format_bytes(r.freed_bytes)
+                    ),
+                )
+                .to_string())
         }
-        A::DisableStartup { id } => startup_set(app, id, false).await.map(|_| lang.pick("Startup app turned off", "Startup app band").to_string()),
-        A::Tweak { id } => crate::pc::tweak_set(app, id, true).await.map(|_| lang.pick("Tweak turned on", "Tweak chalu").to_string()),
-        A::Boost => crate::pc::boost_apply(app, sweeplark_core::boost::BoostOptions { trim_ram: true, eco_cpu: true, eco_gpu: true, ..Default::default() })
+        A::DisableStartup { id } => startup_set(app, id, false).await.map(|_| {
+            lang.pick("Startup app turned off", "Startup app band")
+                .to_string()
+        }),
+        A::Tweak { id } => crate::pc::tweak_set(app, id, true)
             .await
-            .map(|_| lang.pick("Boost done", "Boost ho gaya").to_string()),
-        A::EcoApp { name } => efficiency_mode(app, name, true).await.map(|n| format!("Efficiency mode: {n}")),
-        A::EndApp { name } => crate::pc::process_end(app, name).await.map(|n| lang.pick(&format!("Ended {n} processes"), &format!("{n} process band")).to_string()),
+            .map(|_| lang.pick("Tweak turned on", "Tweak chalu").to_string()),
+        A::Boost => crate::pc::boost_apply(
+            app,
+            sweeplark_core::boost::BoostOptions {
+                trim_ram: true,
+                eco_cpu: true,
+                eco_gpu: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .map(|_| lang.pick("Boost done", "Boost ho gaya").to_string()),
+        A::EcoApp { name } => efficiency_mode(app, name, true)
+            .await
+            .map(|n| format!("Efficiency mode: {n}")),
+        A::EndApp { name } => crate::pc::process_end(app, name).await.map(|n| {
+            lang.pick(
+                &format!("Ended {n} processes"),
+                &format!("{n} process band"),
+            )
+            .to_string()
+        }),
         A::RunTool { tool } => {
-            let t: sweeplark_core::tools::Tool = serde_json::from_value(serde_json::json!(tool)).map_err(|_| "Unknown tool".to_string())?;
+            let t: sweeplark_core::tools::Tool = serde_json::from_value(serde_json::json!(tool))
+                .map_err(|_| "Unknown tool".to_string())?;
             crate::pc::tool_run(t).await
         }
     }
@@ -825,7 +1093,10 @@ pub async fn efficiency_mode(app: AppHandle, name: String, on: bool) -> CmdResul
 pub fn open_windows_security() -> CmdResult<()> {
     #[cfg(windows)]
     {
-        std::process::Command::new(sweeplark_core::platform::ops::system_exe("explorer.exe")).arg("windowsdefender:").spawn().map_err(err)?;
+        std::process::Command::new(sweeplark_core::platform::ops::system_exe("explorer.exe"))
+            .arg("windowsdefender:")
+            .spawn()
+            .map_err(err)?;
     }
     Ok(())
 }
@@ -837,10 +1108,18 @@ pub async fn relaunch_as_admin(app: AppHandle, page: Option<String>) -> CmdResul
     #[cfg(windows)]
     {
         let exe = std::env::current_exe().map_err(err)?;
-        let page = page.filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase())).unwrap_or_else(|| "home".into());
+        let page = page
+            .filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase()))
+            .unwrap_or_else(|| "home".into());
         let pid = std::process::id();
         // Each piece is passed as its own PowerShell string (single quotes doubled inside).
-        let q = |s: &str| format!("'{}'", s.replace('\'', "''").replace(['\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'], "''"));
+        let q = |s: &str| {
+            format!(
+                "'{}'",
+                s.replace('\'', "''")
+                    .replace(['\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'], "''")
+            )
+        };
         let script = format!(
             "$ErrorActionPreference='Stop'; Start-Process -FilePath {} -Verb RunAs -ArgumentList {},{}",
             q(&exe.display().to_string()),
@@ -850,7 +1129,14 @@ pub async fn relaunch_as_admin(app: AppHandle, page: Option<String>) -> CmdResul
         let out = blocking(move || {
             sweeplark_core::platform::ops::run_timeout(
                 "powershell",
-                &["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script],
+                &[
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    &script,
+                ],
                 std::time::Duration::from_secs(300),
             )
             .map_err(err)
@@ -881,7 +1167,11 @@ pub fn start_update_check(app: AppHandle) {
             let s = settings_of(&app);
             // Offline at sign-in is common: try again in 30 minutes instead of 12 hours.
             let mut wait = std::time::Duration::from_secs(12 * 3600);
-            let result = if s.check_updates { update::check(env!("CARGO_PKG_VERSION")) } else { Ok(None) };
+            let result = if s.check_updates {
+                update::check(env!("CARGO_PKG_VERSION"))
+            } else {
+                Ok(None)
+            };
             if let Err(e) = &result {
                 sweeplark_core::log::info(&format!("update check failed, retry in 30 min: {e}"));
                 wait = std::time::Duration::from_secs(30 * 60);
@@ -889,14 +1179,25 @@ pub fn start_update_check(app: AppHandle) {
             if let Ok(Some(info)) = result
                 && s.skipped_version.as_deref() != Some(info.version.as_str())
             {
-                let first = app.state::<AppState>().update.lock().map(|g| g.is_none()).unwrap_or(false);
+                let first = app
+                    .state::<AppState>()
+                    .update
+                    .lock()
+                    .map(|g| g.is_none())
+                    .unwrap_or(false);
                 if let Ok(mut g) = app.state::<AppState>().update.lock() {
                     *g = Some(info.clone());
                 }
                 if first {
                     let (title, body) = match s.language {
-                        sweeplark_core::Lang::En => (format!("Sweeplark {} is available", info.version), "Open Sweeplark to update.".to_string()),
-                        sweeplark_core::Lang::Hinglish => (format!("Sweeplark {} aa gaya hai", info.version), "Update karne ke liye Sweeplark kholein.".to_string()),
+                        sweeplark_core::Lang::En => (
+                            format!("Sweeplark {} is available", info.version),
+                            "Open Sweeplark to update.".to_string(),
+                        ),
+                        sweeplark_core::Lang::Hinglish => (
+                            format!("Sweeplark {} aa gaya hai", info.version),
+                            "Update karne ke liye Sweeplark kholein.".to_string(),
+                        ),
                     };
                     let _ = app.notification().builder().title(title).body(body).show();
                     let _ = app.emit("update-available", info);
@@ -911,14 +1212,13 @@ pub fn start_update_check(app: AppHandle) {
 #[tauri::command]
 pub async fn update_check(app: AppHandle, manual: bool) -> CmdResult<Option<UpdateInfo>> {
     blocking(move || {
-        if !manual
-            && let Some(u) = app.state::<AppState>().update.lock().map_err(err)?.clone()
-        {
+        if !manual && let Some(u) = app.state::<AppState>().update.lock().map_err(err)?.clone() {
             return Ok(Some(u));
         }
         let info = update::check(env!("CARGO_PKG_VERSION")).map_err(err)?;
         let s = settings_of(&app);
-        let info = info.filter(|i| manual || s.skipped_version.as_deref() != Some(i.version.as_str()));
+        let info =
+            info.filter(|i| manual || s.skipped_version.as_deref() != Some(i.version.as_str()));
         *app.state::<AppState>().update.lock().map_err(err)? = info.clone();
         Ok(info)
     })
@@ -950,7 +1250,13 @@ pub async fn update_install(app: AppHandle) -> CmdResult<()> {
 }
 
 async fn update_install_inner(app: AppHandle) -> CmdResult<()> {
-    let info = app.state::<AppState>().update.lock().map_err(err)?.clone().ok_or("No update")?;
+    let info = app
+        .state::<AppState>()
+        .update
+        .lock()
+        .map_err(err)?
+        .clone()
+        .ok_or("No update")?;
     if sweeplark_core::paths::AppPaths::is_portable() || info.setup_url.is_none() {
         return open_url(info.page_url.clone());
     }
@@ -978,13 +1284,22 @@ async fn update_install_inner(app: AppHandle) -> CmdResult<()> {
     .await;
     let path = logged("update download", path)?;
     sweeplark_core::log::info(&format!("installing update {}", info_version(&app)));
-    std::process::Command::new(path).arg("/P").arg("/R").spawn().map_err(err)?;
+    std::process::Command::new(path)
+        .arg("/P")
+        .arg("/R")
+        .spawn()
+        .map_err(err)?;
     crate::quit(&app);
     Ok(())
 }
 
 fn info_version(app: &AppHandle) -> String {
-    app.state::<AppState>().update.lock().ok().and_then(|g| g.as_ref().map(|i| i.version.clone())).unwrap_or_default()
+    app.state::<AppState>()
+        .update
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|i| i.version.clone()))
+        .unwrap_or_default()
 }
 
 /// Open an https link in the default browser (About section, release page).
@@ -994,7 +1309,10 @@ pub fn open_url(url: String) -> CmdResult<()> {
         return Err("Only https links can be opened".into());
     }
     #[cfg(windows)]
-    std::process::Command::new(sweeplark_core::platform::ops::system_exe("explorer.exe")).arg(&url).spawn().map_err(err)?;
+    std::process::Command::new(sweeplark_core::platform::ops::system_exe("explorer.exe"))
+        .arg(&url)
+        .spawn()
+        .map_err(err)?;
     Ok(())
 }
 
@@ -1009,7 +1327,10 @@ pub fn take_pending_page(state: State<'_, AppState>) -> Option<String> {
 pub fn logs_open() -> CmdResult<()> {
     let dir = sweeplark_core::log::dir().ok_or("No log folder yet")?;
     #[cfg(windows)]
-    std::process::Command::new(sweeplark_core::platform::ops::system_exe("explorer.exe")).arg(&dir).spawn().map_err(err)?;
+    std::process::Command::new(sweeplark_core::platform::ops::system_exe("explorer.exe"))
+        .arg(&dir)
+        .spawn()
+        .map_err(err)?;
     let _ = dir;
     Ok(())
 }
@@ -1034,4 +1355,44 @@ pub async fn bug_report() -> CmdResult<String> {
         ))
     })
     .await
+}
+
+#[tauri::command]
+pub fn auto_status(app: AppHandle) -> crate::auto::AutoStatus {
+    crate::auto::status(&app)
+}
+
+#[tauri::command]
+pub async fn auto_run_now(app: AppHandle) -> CmdResult<crate::auto::AutoStatus> {
+    blocking(move || {
+        crate::auto::run_now(&app);
+        Ok(crate::auto::status(&app))
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct CleanerInfo {
+    id: String,
+    name: String,
+    description: String,
+}
+
+/// The safe cleaners Auto mode can be allowed to run (no privacy data, nothing risky).
+#[tauri::command]
+pub fn cleaner_catalog(app: AppHandle) -> Vec<CleanerInfo> {
+    let state = app.state::<AppState>();
+    let lang = settings_of(&app).language;
+    state
+        .rules
+        .for_os("windows")
+        .filter(|d| d.risk == Risk::Safe && !d.privacy)
+        .map(|d| CleanerInfo {
+            id: d.id.clone(),
+            name: lang.pick_opt(&d.name, d.name_hi.as_deref()).to_string(),
+            description: lang
+                .pick_opt(&d.description, d.description_hi.as_deref())
+                .to_string(),
+        })
+        .collect()
 }

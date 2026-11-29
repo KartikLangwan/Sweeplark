@@ -1,10 +1,12 @@
 import { api } from "./api";
 import type { AppInfo, Settings } from "./types";
 
-export type Page = "home" | "boost" | "optimizer" | "clean" | "monitor" | "storage" | "apps" | "startup" | "health" | "tools" | "assistant" | "inbox" | "history" | "settings";
+export type Page = "home" | "auto" | "ai" | "boost" | "optimizer" | "clean" | "monitor" | "storage" | "apps" | "startup" | "health" | "tools" | "assistant" | "inbox" | "history" | "settings";
 
 export const ui = $state({
   page: "home" as Page,
+  /** Which tab to open inside Settings / AI when a page is opened from elsewhere. */
+  tab: null as string | null,
   info: null as AppInfo | null,
   settings: null as Settings | null,
   unread: 0,
@@ -15,9 +17,22 @@ export const ui = $state({
 
 let toastId = 0;
 export function toast(text: string, tone: "good" | "warn" | "info" = "good") {
+  // The same message twice in a row is shown once.
+  if (ui.toasts.some((x) => x.text === text && x.tone === tone)) return;
   const id = ++toastId;
   ui.toasts.push({ id, text, tone });
-  setTimeout(() => (ui.toasts = ui.toasts.filter((t) => t.id !== id)), 4200);
+  // Problems stay long enough to read in full (and can be closed or copied); the rest fade quickly.
+  setTimeout(() => dismissToast(id), tone === "warn" ? 30000 : 4200);
+}
+
+export function dismissToast(id: number) {
+  ui.toasts = ui.toasts.filter((t) => t.id !== id);
+}
+
+/** Show the full text of any error the user should know about. */
+export function showError(what: string, e: unknown) {
+  const msg = e instanceof Error ? e.message : String(e);
+  toast(`${what}: ${msg.replace(/^Error:\s*/, "")}`, "warn");
 }
 
 /** Pick the UI text for the current language (English by default). */
@@ -25,7 +40,8 @@ export function t(en: string, hi: string): string {
   return ui.settings?.language === "hinglish" ? hi : en;
 }
 
-export function go(page: Page) {
+export function go(page: Page, tab: string | null = null) {
+  ui.tab = tab;
   ui.page = page;
 }
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**Auto mode, accurate Monitor, clearer errors.**
+- **Auto (new page):** set once, then it works in the background. Every 5 min to 6 h (you choose) it checks RAM and, above your limit, frees RAM from background apps; it cleans only the *safe* junk you tick (never files that look like yours); optionally calms busy background apps when the CPU stays high (undoable in History). Each time it does something it leaves a message in Messages and, if allowed, a notification. Optional offline AI (off by default, your choice of downloaded model) can word that message; it loads for a moment only when RAM is not tight, then unloads.
+- **Monitor now matches Task Manager:** CPU % uses Windows' "Processor Utility", speed is the real current clock, the process count is Windows' own, GPU % is the busiest engine (not 3D only; per process too), memory is the private working set, and VRAM no longer adds integrated + dedicated together. CPU temperature still needs a sensor reader (LibreHardwareMonitor), because Windows has no built-in CPU temperature.
+- **Clean:** everything that has files can be ticked, including items whose app is running or that need administrator; each one shows a warning and a confirm step, and files Windows refuses to delete are listed with the exact error. Sizes now agree everywhere (your-own-looking files are not counted).
+- **Errors are never hidden:** any failure (startup, Optimizer, Clean, AI download, unexpected errors) shows the full message, stays until closed, and can be selected and copied. Startup and Optimizer switches are no longer blocked without administrator; they try and show the real error.
+- **Organized UI:** sidebar grouped (Speed up, Clean up, Your PC, Assistant), Settings split into tabs, a new "AI models" page ("Install AI model" opens it directly with the three download buttons), clearer download progress and errors on model cards, loading and error states instead of blank pages.
+
 ## 1.4.1
 
 **Faster, lighter, safer.** A full audit of 1.4.0 with every finding fixed.

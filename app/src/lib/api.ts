@@ -2,7 +2,7 @@
 // with realistic data is used, so the UI can be designed and tested anywhere.
 
 import type {
-  AiStatus, AppInfo, Approval, AssistantReply, ChatEvent, ChatTurn, CleanReport, ChangeRecord, Health, History,
+  AiStatus, AutoStatus, CleanerInfo, AppInfo, Approval, AssistantReply, ChatEvent, ChatTurn, CleanReport, ChangeRecord, Health, History,
   Inbox, OptimizePlan, DuplicateReport, InstalledApp, AppUpdate, Leftover, UpdateInfo, TweakState, LiveStats, ProcessGroup, StorageReport, ToolId, PowerPlan, BoostPlan, BoostOptions, BoostReport, OptimizeReport, ScanReport, Settings, StartupItem, Tier, InstallProgress, Provider, ProposedAction,
 } from "./types";
 
@@ -25,10 +25,13 @@ export async function on<T>(event: string, handler: (payload: T) => void): Promi
 
 export const api = {
   appInfo: () => call<AppInfo>("app_info"),
+  autoStatus: () => call<AutoStatus>("auto_status"),
+  autoRunNow: () => call<AutoStatus>("auto_run_now"),
+  cleanerCatalog: () => call<CleanerInfo[]>("cleaner_catalog"),
   health: (slow = false) => call<Health>("get_health", { slow }),
   scan: (expert = false, privacy = false) => call<ScanReport>("scan", { expert, privacy }),
-  clean: (ids: string[], confirmed: boolean, approvedFiles: string[] = []) =>
-    call<CleanReport>("clean", { ids, confirmed, approvedFiles }),
+  clean: (ids: string[], confirmed: boolean, approvedFiles: string[] = [], force = false) =>
+    call<CleanReport>("clean", { ids, confirmed, approvedFiles, force }),
   startupList: () => call<StartupItem[]>("startup_list"),
   startupSet: (id: string, enabled: boolean) => call<number>("startup_set", { id, enabled }),
   history: (limit = 100) => call<History>("history", { limit }),

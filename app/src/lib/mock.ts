@@ -96,7 +96,9 @@ let settings: Settings = {
   },
   ai: { enabled: true, tier: "balanced", use_gpu: true, unload_after_secs: 120, review_files: true, write_summaries: true, provider: "local", api: { preset: "gemini", base_url: "", model: "", tool_calling: true }, tool_calling: true },
   check_updates: true, skipped_version: null,
-  boost: { never: [], auto_game: false, ram_guard: false, ram_guard_percent: 88 }, restore_point_before_tweaks: true, rev: 0,
+  boost: { never: [], auto_game: false, ram_guard: false, ram_guard_percent: 88 },
+  auto: { enabled: false, interval_minutes: 10, ram_limit_percent: 85, free_ram: true, clean_junk: true, cleaners: ["windows.temp.user", "windows.thumbnails"], notify: true, eco_cpu: false, cpu_limit_percent: 90, use_ai: false, ai_tier: null },
+  restore_point_before_tweaks: true, rev: 0,
 };
 
 const approvals: Approval[] = [{
@@ -160,6 +162,15 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
     optimize_plan: { health, scan, startup, findings, auto_fix_ids: ["windows.temp.user", "chrome.cache", "windows.thumbnails"], auto_fix_bytes: 2.36 * GB, startup_suggestions: ["run-user:Spotify", "run-user:Discord"] } satisfies OptimizePlan,
     optimize_apply: { clean: { freed_bytes: 2.36 * GB, deleted_files: 14352, ledger_id: 7, outcomes: [] }, system_free_before: 21.4 * GB, system_free_after: 23.8 * GB, left_for_you: findings.filter((f) => f.id !== "junk.found") } satisfies OptimizeReport,
     settings_get: settings,
+    auto_status: { last_at: iso(4), last_ram_percent: 71, last_ram_freed: 0, last_junk_freed: 180 * MB, last_eco_apps: 0, total_ram_freed: 1.2 * GB, total_junk_freed: 2.4 * GB, runs: 6, running: false, next_in_secs: 380, last_error: null },
+    auto_run_now: { last_at: iso(0), last_ram_percent: 74, last_ram_freed: 0, last_junk_freed: 40 * MB, last_eco_apps: 0, total_ram_freed: 1.2 * GB, total_junk_freed: 2.44 * GB, runs: 7, running: false, next_in_secs: 600, last_error: null },
+    cleaner_catalog: [
+      { id: "windows.temp.user", name: "Temporary files (yours)", description: "Leftover temp files from apps" },
+      { id: "windows.thumbnails", name: "Thumbnail cache", description: "Picture previews Windows rebuilds" },
+      { id: "windows.crash_dumps.user", name: "Crash dumps (apps)", description: "Memory dumps after app crashes" },
+      { id: "windows.error_reports.user", name: "Error reports (yours)", description: "Old Windows error reports" },
+      { id: "windows.inet_cache", name: "Windows internet cache", description: "Cached web content" },
+    ],
     inbox_list: inbox,
     approvals_list: approvals,
     approval_decide: { freed_bytes: 1.6 * GB, deleted_files: 8348, ledger_id: 8, outcomes: [] },

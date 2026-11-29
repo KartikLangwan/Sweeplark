@@ -50,7 +50,10 @@
       toast(enabled ? t(`${item.name} turned on. You can undo it in History.`, `${item.name} chalu ho gaya. Hisaab mein undo kar sakte hain.`) : t(`${item.name} turned off. You can undo it in History.`, `${item.name} band ho gaya. Hisaab mein undo kar sakte hain.`));
       await load();
     } catch (e) {
-      toast(String(e).includes("administrator") ? t(`${item.name} is set for all users: administrator needed`, `${item.name} sab users ke liye hai: admin chahiye`) : String(e), "warn");
+      // The full error is always shown, with a plain explanation first when it is about rights.
+      const raw = String(e).replace(/^Error:\s*/, "");
+      const hint = raw.toLowerCase().includes("administrator") ? t(" (set for all users: run Sweeplark as administrator)", " (sab users ke liye hai: Sweeplark ko admin mode mein chalayein)") : "";
+      toast(t(`Could not change ${item.name}: ${raw}${hint}`, `${item.name} badal nahi paaye: ${raw}${hint}`), "warn");
       await load();
     } finally {
       busy = null;
@@ -106,7 +109,7 @@
           <code class="selectable" title={item.command}>{item.command}</code>
         </div>
         {#if busy === item.id}<div class="spin"></div>{/if}
-        <Toggle controlled checked={item.enabled} label={item.name} disabled={busy !== null || (item.needs_admin && !ui.info?.is_admin)}
+        <Toggle controlled checked={item.enabled} label={item.name} disabled={busy !== null}
           onchange={(v) => set(item, v)} />
       </div>
     {:else}

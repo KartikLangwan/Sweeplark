@@ -72,7 +72,7 @@
     </div>
     <div class="row">
       {#if msgs.length}<button class="btn ghost small" onclick={clearChat} disabled={busy}><Icon name="restart" size={14} />{t("New chat", "Nayi baat")}</button>{/if}
-      {#if !aiReady}<button class="btn" onclick={() => go("settings")}><Icon name="download" size={17} />{t("Install AI model", "AI model lagayein")}</button>{/if}
+      {#if !aiReady}<button class="btn" onclick={() => go("ai", "ai")}><Icon name="download" size={17} />{t("Install AI model", "AI model lagayein")}</button>{/if}
     </div>
   </header>
 

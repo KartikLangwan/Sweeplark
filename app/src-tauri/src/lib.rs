@@ -4,6 +4,7 @@
 //! frees that memory; the tray and the background agent keep running with a few MB.
 
 mod ai_engine;
+mod auto;
 mod commands;
 mod game;
 mod host;
@@ -91,11 +92,16 @@ impl AppState {
             "Sweeplark {} starting ({}{})",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS,
-            if AppPaths::is_portable() { ", portable" } else { "" }
+            if AppPaths::is_portable() {
+                ", portable"
+            } else {
+                ""
+            }
         ));
         let settings = Settings::load(&paths.settings_file());
         let ledger = Ledger::open(&paths.ledger_db()).map_err(|e| e.to_string())?;
-        let store = AgentStore::open(&paths.data_dir.join("agent.db")).map_err(|e| e.to_string())?;
+        let store =
+            AgentStore::open(&paths.data_dir.join("agent.db")).map_err(|e| e.to_string())?;
         let catalog = Catalog::builtin();
         Ok(Self {
             ai: AiEngine::new(&paths.data_dir, catalog.clone()),
@@ -147,10 +153,12 @@ pub fn show_main(app: &AppHandle, page: Option<&str>) {
         return;
     }
     let app = app.clone();
-    let spawned = std::thread::Builder::new().name("sweeplark-window".into()).spawn(move || {
-        create_main(&app);
-        CREATING.store(false, Ordering::SeqCst);
-    });
+    let spawned = std::thread::Builder::new()
+        .name("sweeplark-window".into())
+        .spawn(move || {
+            create_main(&app);
+            CREATING.store(false, Ordering::SeqCst);
+        });
     if spawned.is_err() {
         CREATING.store(false, Ordering::SeqCst);
         sweeplark_core::log::error("could not start the window thread");
@@ -158,7 +166,14 @@ pub fn show_main(app: &AppHandle, page: Option<&str>) {
 }
 
 fn create_main(app: &AppHandle) {
-    let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else {
+    let Some(cfg) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+    else {
         sweeplark_core::log::error("window \"main\" missing from tauri.conf.json");
         return;
     };
@@ -177,13 +192,18 @@ fn create_main(app: &AppHandle) {
             // Only blame WebView2 when the window really failed (the registry check alone
             // can be wrong, and must never stop a working PC from opening the window).
             if sweeplark_core::platform::system::webview2_installed() {
-                sweeplark_core::platform::system::message_box("Sweeplark", &format!("Sweeplark could not open its window:\n{e}"));
+                sweeplark_core::platform::system::message_box(
+                    "Sweeplark",
+                    &format!("Sweeplark could not open its window:\n{e}"),
+                );
             } else {
                 sweeplark_core::platform::system::message_box(
                     "Sweeplark",
                     "Sweeplark needs the Microsoft Edge WebView2 Runtime to show its window.\n\nIt will open the download page now. Install it, then open Sweeplark again.",
                 );
-                let _ = commands::open_url("https://developer.microsoft.com/microsoft-edge/webview2/".into());
+                let _ = commands::open_url(
+                    "https://developer.microsoft.com/microsoft-edge/webview2/".into(),
+                );
             }
         }
     }
@@ -227,7 +247,11 @@ fn start_ai_janitor(app: AppHandle) {
         loop {
             std::thread::sleep(Duration::from_secs(15));
             let state = app.state::<AppState>();
-            let secs = state.settings.lock().map(|s| s.ai.unload_after_secs).unwrap_or(120);
+            let secs = state
+                .settings
+                .lock()
+                .map(|s| s.ai.unload_after_secs)
+                .unwrap_or(120);
             state.ai.unload_if_idle(Duration::from_secs(secs.max(30)));
         }
     });
@@ -244,7 +268,10 @@ pub fn run() {
     let background = std::env::args().any(|a| a == "--background");
     // Started by "Restart as administrator": wait (up to 10 s) for the old copy to close, so
     // the single-instance check doesn't hand this start back to it.
-    if let Some(pid) = std::env::args().find_map(|a| a.strip_prefix("--wait-parent=").and_then(|p| p.parse::<u32>().ok())) {
+    if let Some(pid) = std::env::args().find_map(|a| {
+        a.strip_prefix("--wait-parent=")
+            .and_then(|p| p.parse::<u32>().ok())
+    }) {
         for _ in 0..100 {
             if !sweeplark_core::platform::system::process_alive(pid) {
                 break;
@@ -263,7 +290,9 @@ pub fn run() {
         if std::thread::current().name() == Some("main") {
             sweeplark_core::platform::system::message_box(
                 "Sweeplark",
-                &format!("Sweeplark ran into a problem and has to close:\n{info}\n\nThe details are in the log file."),
+                &format!(
+                    "Sweeplark ran into a problem and has to close:\n{info}\n\nThe details are in the log file."
+                ),
             );
         }
     }));
@@ -310,11 +339,15 @@ pub fn run() {
             start_agent(app.handle().clone());
             start_ai_janitor(app.handle().clone());
             game::start(app.handle().clone());
+            auto::start(app.handle().clone());
             commands::start_update_check(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            commands::auto_status,
+            commands::auto_run_now,
+            commands::cleaner_catalog,
             commands::get_health,
             commands::scan,
             commands::clean,
@@ -387,7 +420,9 @@ pub fn run() {
             sweeplark_core::log::error(&format!("could not start: {e}"));
             sweeplark_core::platform::system::message_box(
                 "Sweeplark",
-                &format!("Sweeplark could not start:\n{e}\n\nPlease report this problem (Settings → Report a problem) and include the log file."),
+                &format!(
+                    "Sweeplark could not start:\n{e}\n\nPlease report this problem (Settings → Report a problem) and include the log file."
+                ),
             );
             std::process::exit(1);
         }
