@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sweeplark – a light PC cleaner and optimizer for Windows</title>
+<meta name="description" content="Sweeplark is a small, open-source PC cleaner, optimizer and health monitor for Windows with an optional offline AI assistant. No ads, no account, no tracking.">
+<meta name="theme-color" content="#0fb5ae">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<meta property="og:title" content="Sweeplark – small bird, clean PC">
+<meta property="og:description" content="A light PC cleaner, optimizer and health monitor for Windows. Safe work happens by itself, risky work asks first.">
+<meta property="og:image" content="https://raw.githubusercontent.com/KartikLangwan/sweeplark/main/assets/banner.png">
+<link rel="preload" href="fonts/outfit.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face { font-family: "Outfit"; src: url("fonts/outfit.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+:root {
+  --bg: #f7faf9; --surface: #ffffff; --surface-2: #eef4f2; --line: #dbe6e3;
+  --ink: #0b1b33; --ink-2: #33455c; --muted: #5b6b80;
+  --teal: #0fb5ae; --teal-strong: #0b9f99; --teal-text: #0a7f7a; --teal-soft: #e3f6f2;
+  --on-teal: #ffffff; --shadow: 0 1px 2px rgba(11,27,51,.05), 0 12px 32px -12px rgba(11,27,51,.18);
+  --radius: 16px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b1320; --surface: #111c2d; --surface-2: #0e1827; --line: #1f2d42;
+    --ink: #e8f1f0; --ink-2: #c3d1d6; --muted: #8d9db1;
+    --teal: #22c3ba; --teal-strong: #2fd2c9; --teal-text: #54ddd4; --teal-soft: #0f2a2f;
+    --on-teal: #06201f; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 16px 40px -14px rgba(0,0,0,.6);
+  }
+  .shot-light { display: none; }
+}
+@media (prefers-color-scheme: light) { .shot-dark { display: none; } }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 17px/1.6 "Outfit", system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+img { max-width: 100%; height: auto; display: block; }
+a { color: inherit; }
+.wrap { width: min(1120px, 100% - 48px); margin: 0 auto; }
+h1, h2, h3 { margin: 0; letter-spacing: -0.02em; line-height: 1.12; font-weight: 650; }
+p { margin: 0; }
+:focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; border-radius: 6px; }
+
+/* Header */
+header.top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+.bar { display: flex; align-items: center; gap: 28px; height: 64px; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 700; font-size: 20px; letter-spacing: -0.02em; }
+.brand img { width: 30px; height: 30px; }
+.brand b { color: var(--teal-text); font-weight: 700; }
+nav.links { display: flex; gap: 26px; margin-left: auto; font-size: 15px; color: var(--ink-2); }
+nav.links a { text-decoration: none; padding: 6px 0; }
+nav.links a:hover { color: var(--teal-text); }
+.btn { display: inline-flex; align-items: center; gap: 10px; height: 46px; padding: 0 22px; border-radius: 12px; font: 600 16px/1 "Outfit", sans-serif; text-decoration: none; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; transition: transform .15s, background .15s, box-shadow .15s; }
+.btn:hover { transform: translateY(-1px); box-shadow: var(--shadow); }
+.btn.primary { background: var(--teal); border-color: var(--teal); color: var(--on-teal); }
+.btn.primary:hover { background: var(--teal-strong); }
+.btn.sm { height: 38px; padding: 0 16px; font-size: 14.5px; border-radius: 10px; }
+.btn svg { width: 19px; height: 19px; flex: none; }
+
+/* Hero */
+.hero { padding: 76px 0 40px; text-align: center; }
+.eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink-2); font-size: 14px; font-weight: 500; }
+.eyebrow i { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
+.hero h1 { font-size: clamp(40px, 6.4vw, 72px); margin: 22px auto 0; max-width: 15ch; }
+.hero h1 em { font-style: normal; color: var(--teal-text); }
+.lead { margin: 22px auto 0; max-width: 56ch; color: var(--muted); font-size: clamp(17px, 2vw, 20px); }
+.cta { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin-top: 34px; }
+.meta { margin-top: 18px; color: var(--muted); font-size: 14.5px; }
+.meta span + span::before { content: "·"; margin: 0 10px; }
+
+.frame { margin: 56px auto 0; max-width: 1000px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
+.frame .chrome { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.frame .chrome i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+.frame .chrome span { margin: 0 auto; font-size: 12.5px; color: var(--muted); transform: translateX(-26px); }
+.frame img { width: 100%; }
+
+/* Facts */
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); margin-top: 64px; }
+.fact { padding: 24px 26px; }
+.fact + .fact { border-left: 1px solid var(--line); }
+.fact strong { display: block; font-size: 28px; letter-spacing: -0.02em; font-weight: 650; }
+.fact span { color: var(--muted); font-size: 15px; }
+
+/* Sections */
+section.block { padding: 104px 0 0; }
+.kicker { color: var(--teal-text); font-weight: 600; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; }
+.title { font-size: clamp(30px, 4vw, 44px); margin-top: 12px; max-width: 20ch; }
+.sub { margin-top: 16px; color: var(--muted); max-width: 58ch; }
+.center { text-align: center; } .center .title, .center .sub { margin-left: auto; margin-right: auto; }
+
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 44px; }
+.card { padding: 26px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.card .ic { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: var(--teal-soft); color: var(--teal-text); margin-bottom: 18px; }
+.card .ic svg { width: 22px; height: 22px; }
+.card h3 { font-size: 20px; letter-spacing: -0.01em; }
+.card p { margin-top: 8px; color: var(--muted); font-size: 15.5px; line-height: 1.55; }
+.tag { display: inline-block; margin-left: 8px; padding: 2px 9px; border-radius: 999px; background: var(--teal-soft); color: var(--teal-text); font-size: 12px; font-weight: 600; vertical-align: middle; letter-spacing: 0; }
+
+/* Showcases */
+.show { display: grid; grid-template-columns: 5fr 7fr; gap: 56px; align-items: center; margin-top: 96px; }
+.show.flip { grid-template-columns: 7fr 5fr; } .show.flip .text { order: 2; }
+.show h3 { font-size: clamp(26px, 3vw, 34px); }
+.show .text p { margin-top: 14px; color: var(--muted); }
+.show ul { list-style: none; padding: 0; margin: 22px 0 0; display: grid; gap: 10px; }
+.show li { display: flex; gap: 12px; color: var(--ink-2); font-size: 16px; }
+.show li svg { flex: none; width: 20px; height: 20px; margin-top: 3px; color: var(--teal); }
+.show .frame { margin: 0; max-width: none; }
+
+/* AI table */
+.tiers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 44px; }
+.tier { padding: 26px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); display: flex; flex-direction: column; gap: 6px; }
+.tier.best { border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
+.tier h3 { font-size: 22px; } .tier .model { color: var(--teal-text); font-weight: 600; font-size: 15.5px; }
+.tier dl { margin: 12px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 15px; }
+.tier dt { color: var(--muted); } .tier dd { margin: 0; text-align: right; font-weight: 500; }
+.note { margin-top: 20px; color: var(--muted); font-size: 15px; }
+
+/* Safety */
+.safe { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-top: 44px; }
+.safe .card { display: flex; gap: 18px; } .safe .card .ic { margin: 0; flex: none; }
+
+/* Download */
+.dl { margin-top: 44px; border: 1px solid var(--line); border-radius: 22px; background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
+.dl-head { padding: 36px; display: flex; gap: 24px; align-items: center; justify-content: space-between; flex-wrap: wrap; border-bottom: 1px solid var(--line); background: linear-gradient(180deg, var(--teal-soft), transparent); }
+.dl-head h3 { font-size: 28px; } .dl-head p { color: var(--muted); margin-top: 6px; }
+.files { display: grid; grid-template-columns: 1fr 1fr; }
+.file { padding: 30px 36px; display: flex; flex-direction: column; gap: 8px; }
+.file + .file { border-left: 1px solid var(--line); }
+.file code { font: 500 14.5px ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--teal-text); word-break: break-all; }
+.file p { color: var(--muted); font-size: 15.5px; }
+.file .btn { align-self: flex-start; margin-top: 10px; }
+.req { padding: 22px 36px; border-top: 1px solid var(--line); display: flex; gap: 12px 36px; flex-wrap: wrap; color: var(--muted); font-size: 15px; }
+.req b { color: var(--ink); font-weight: 600; }
+
+/* FAQ */
+.faq { margin-top: 40px; border-top: 1px solid var(--line); }
+details { border-bottom: 1px solid var(--line); }
+summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; gap: 20px; padding: 22px 4px; font-weight: 600; font-size: 18px; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; color: var(--teal-text); font-size: 24px; line-height: 1; transition: transform .2s; }
+details[open] summary::after { transform: rotate(45deg); }
+details p { padding: 0 4px 24px; color: var(--muted); max-width: 70ch; }
+.narrow { max-width: 820px; margin: 0 auto; }
+
+/* Footer */
+footer { margin-top: 120px; border-top: 1px solid var(--line); padding: 44px 0 56px; color: var(--muted); font-size: 15px; }
+.foot { display: flex; flex-wrap: wrap; gap: 24px; justify-content: space-between; align-items: center; }
+.foot nav { display: flex; gap: 24px; flex-wrap: wrap; }
+.foot a { text-decoration: none; } .foot a:hover { color: var(--teal-text); }
+
+@media (max-width: 900px) {
+  nav.links { display: none; } .bar .btn { margin-left: auto; }
+  .grid, .tiers { grid-template-columns: 1fr; }
+  .facts { grid-template-columns: 1fr 1fr; } .fact:nth-child(3) { border-left: 0; } .fact:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .show, .show.flip { grid-template-columns: 1fr; gap: 28px; margin-top: 72px; } .show.flip .text { order: 0; }
+  .safe, .files { grid-template-columns: 1fr; } .file + .file { border-left: 0; border-top: 1px solid var(--line); }
+  section.block { padding-top: 80px; }
+}
+@media (max-width: 520px) { .hero { padding-top: 48px; } .dl-head, .file, .req { padding-left: 22px; padding-right: 22px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-gh" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4.5h-4.5"/></symbol>
+  <symbol id="i-rocket" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 15c-1.5 1.5-2 5-2 5s3.5-.5 5-2M9 12l3 3M14.5 4.5C17 3 20.5 3.5 20.5 3.5S21 7 19.5 9.5L13 16l-5-5z"/></symbol>
+  <symbol id="i-broom" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4l6 6M12.5 5.5l6 6-4 4-6-6zM8.5 9.5 3 15c-.8.8 1.5 4.8 2.5 5 1-.2 3-1 4.5-2.5l2-2"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/></symbol>
+  <symbol id="i-disk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4zM4 14h16M16 16.5h.2"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5.5c0 4.4 3 7.8 7 9.5 4-1.7 7-5.1 7-9.5V6z"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 4 12l5 5M4 12h10a5 5 0 0 1 0 10h-2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+</svg>
+
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="#top" aria-label="Sweeplark home"><img src="img/mark.svg" alt="" width="30" height="30"><span>Sweep<b>lark</b></span></a>
+    <nav class="links" aria-label="Sections">
+      <a href="#features">Features</a><a href="#ai">AI</a><a href="#safety">Safety</a><a href="#download">Download</a><a href="#faq">FAQ</a>
+    </nav>
+    <a class="btn primary sm" href="https://github.com/KartikLangwan/sweeplark/releases/latest"><svg><use href="#i-down"/></svg>Download</a>
+  </div>
+</header>
+
+<main id="top">
+<section class="hero wrap">
+  <span class="eyebrow"><i></i>Free and open source · Windows 10 &amp; 11</span>
+  <h1>Small bird. <em>Clean PC.</em></h1>
+  <p class="lead">A light PC cleaner, optimizer and health monitor. Safe work happens by itself, risky work asks first, and every change is written down so you can see it.</p>
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/KartikLangwan/sweeplark/releases/latest"><svg><use href="#i-down"/></svg>Download for Windows</a>
+    <a class="btn" href="https://github.com/KartikLangwan/sweeplark"><svg><use href="#i-gh"/></svg>View on GitHub</a>
+  </div>
+  <p class="meta"><span>Version 1.4.1</span><span>About 4 MB installer</span><span>No admin needed to install</span></p>
+
+  <div class="frame">
+    <div class="chrome"><i></i><i></i><i></i><span>Sweeplark</span></div>
+    <picture><img class="shot-light" src="img/home-light.webp" width="1280" height="800" alt="The Sweeplark home screen with a health score and one-click optimize"><img class="shot-dark" src="img/home-dark.webp" width="1280" height="800" alt="The Sweeplark home screen in dark mode"></picture>
+  </div>
+
+  <div class="facts">
+    <div class="fact"><strong>~15 MB</strong><span>app size, Rust core</span></div>
+    <div class="fact"><strong>0</strong><span>ads, accounts or telemetry</span></div>
+    <div class="fact"><strong>100+</strong><span>Windows tweaks, all reversible</span></div>
+    <div class="fact"><strong>45+</strong><span>cleaning rules, preview first</span></div>
+  </div>
+</section>
+
+<section class="block wrap" id="features">
+  <div class="center">
+    <div class="kicker">Features</div>
+    <h2 class="title">Everything a tidy PC needs, nothing it doesn't</h2>
+    <p class="sub">No fake “RAM boost”, no registry cleaner. Each tool does one honest job and shows you what it did.</p>
+  </div>
+  <div class="grid">
+    <article class="card"><div class="ic"><svg><use href="#i-auto"/></svg></div><h3>Auto<span class="tag">Next release</span></h3><p>Set it once. In the background it watches RAM, cleans the safe junk you chose and calms busy apps. It tells you what it did.</p></article>
+    <article class="card"><div class="ic"><svg><use href="#i-rocket"/></svg></div><h3>Boost</h3><p>Free RAM from background apps, calm CPU and GPU hogs and pick the fastest power plan. The app you use is left alone. One click puts it all back.</p></article>
+    <article class="card"><div class="ic"><svg><use href="#i-broom"/></svg></div><h3>Cleaner</h3><p>Temp files, browser and app caches, shader caches and developer leftovers. Anything that looks like your own file needs your tick first.</p></article>
+    <article class="card"><div class="ic"><svg><use href="#i-spark"/></svg></div><h3>Optimizer</h3><p>More than 100 Windows tweaks for speed, gaming, privacy and power, each with its own switch and a restore point before the first change.</p></article>
+    <article class="card"><div class="ic"><svg><use href="#i-pulse"/></svg></div><h3>Monitor</h3><p>Live CPU, GPU, memory, network and disk numbers that follow Task Manager, plus a process list with eco mode.</p></article>
+    <article class="card"><div class="ic"><svg><use href="#i-disk"/></svg></div><h3>Storage and apps</h3><p>See the biggest folders, find exact duplicates, uninstall apps with their leftovers and manage what starts with Windows.</p></article>
+  </div>
+
+  <div class="show" id="auto">
+    <div class="text">
+      <div class="kicker">Auto</div>
+      <h3>Leave it on and forget it</h3>
+      <p>Choose how often it checks, from every 5 minutes to every 6 hours. If RAM, CPU or GPU run high, Auto steps in. Otherwise it stays out of your way.</p>
+      <ul>
+        <li><svg><use href="#i-check"/></svg>Frees RAM above a limit you set</li>
+        <li><svg><use href="#i-check"/></svg>Cleans only the safe junk you tick</li>
+        <li><svg><use href="#i-check"/></svg>Calms background apps that hog CPU or GPU</li>
+        <li><svg><use href="#i-check"/></svg>Leaves a message each time, undo in History</li>
+      </ul>
+    </div>
+    <div class="frame"><div class="chrome"><i></i><i></i><i></i><span>Auto</span></div>
+      <picture><img class="shot-light" src="img/auto-light.webp" loading="lazy" width="1280" height="800" alt="The Auto page with interval, RAM limit and junk choices"><img class="shot-dark" src="img/auto-dark.webp" loading="lazy" width="1280" height="800" alt="The Auto page in dark mode"></picture></div>
+  </div>
+
+  <div class="show flip">
+    <div class="text">
+      <div class="kicker">Cleaner</div>
+      <h3>Look first, then choose</h3>
+      <p>A scan shows what can go and how big it is. You tick what you want. Risky items explain themselves and ask again before anything is removed.</p>
+      <ul>
+        <li><svg><use href="#i-check"/></svg>Personal folders are never touched</li>
+        <li><svg><use href="#i-check"/></svg>Your own files go to the Recycle Bin</li>
+        <li><svg><use href="#i-check"/></svg>Failures are shown with the exact error</li>
+      </ul>
+    </div>
+    <div class="frame"><div class="chrome"><i></i><i></i><i></i><span>Clean</span></div>
+      <picture><img class="shot-light" src="img/clean-light.webp" loading="lazy" width="1280" height="800" alt="Scan results listing cleaners with sizes and risk labels"><img class="shot-dark" src="img/clean-dark.webp" loading="lazy" width="1280" height="800" alt="Scan results in dark mode"></picture></div>
+  </div>
+
+  <div class="show">
+    <div class="text">
+      <div class="kicker">Monitor</div>
+      <h3>Numbers you can trust</h3>
+      <p>CPU, GPU, memory and disk readings are taken the same way Task Manager takes them, so what you see here is what Windows reports.</p>
+      <ul>
+        <li><svg><use href="#i-check"/></svg>Per-core CPU and real clock speed</li>
+        <li><svg><use href="#i-check"/></svg>GPU usage and video memory for every vendor</li>
+        <li><svg><use href="#i-check"/></svg>Heaviest apps, with eco mode in one click</li>
+      </ul>
+    </div>
+    <div class="frame"><div class="chrome"><i></i><i></i><i></i><span>Monitor</span></div>
+      <picture><img class="shot-light" src="img/monitor-light.webp" loading="lazy" width="1280" height="800" alt="Live CPU, GPU, memory and network graphs"><img class="shot-dark" src="img/monitor-dark.webp" loading="lazy" width="1280" height="800" alt="Live graphs in dark mode"></picture></div>
+  </div>
+</section>
+
+<section class="block wrap" id="ai">
+  <div class="center">
+    <div class="kicker">Offline AI</div>
+    <h2 class="title">An assistant that never leaves your PC</h2>
+    <p class="sub">Download a small model once and ask about your PC in plain English or Hinglish. It reads real data from the app, suggests changes as buttons and runs nothing until you confirm. Prefer your own service? Connect any OpenAI-compatible API instead.</p>
+  </div>
+  <div class="tiers">
+    <div class="tier"><h3>Lite</h3><span class="model">Qwen3.5 2B</span><dl><dt>Download</dt><dd>1.3 GB</dd><dt>Best for</dt><dd>4–8 GB RAM</dd><dt>Tool calling</dt><dd>No</dd></dl></div>
+    <div class="tier best"><h3>Balanced</h3><span class="model">Granite 4.0 H Tiny</span><dl><dt>Download</dt><dd>4.3 GB</dd><dt>Best for</dt><dd>8–16 GB RAM</dd><dt>Tool calling</dt><dd>Yes</dd></dl></div>
+    <div class="tier"><h3>High</h3><span class="model">LFM2 8B-A1B</span><dl><dt>Download</dt><dd>5.0 GB</dd><dt>Best for</dt><dd>12 GB+ RAM</dd><dt>Tool calling</dt><dd>Yes</dd></dl></div>
+  </div>
+  <p class="note center">Models run on llama.cpp, are pinned and checked with SHA-256. Balanced and High are mixture-of-experts models, so they answer about as fast as a 1–2B model.</p>
+  <div class="show flip" style="margin-top:64px">
+    <div class="text">
+      <div class="kicker">AI models</div>
+      <h3>Pick a model, or none at all</h3>
+      <p>Everything works without AI. If you want it, one page shows the three models with their size and what they suit, and download progress while it runs.</p>
+    </div>
+    <div class="frame"><div class="chrome"><i></i><i></i><i></i><span>AI models</span></div>
+      <picture><img class="shot-light" src="img/ai-light.webp" loading="lazy" width="1280" height="800" alt="Three AI model cards with download buttons"><img class="shot-dark" src="img/ai-dark.webp" loading="lazy" width="1280" height="800" alt="AI model cards in dark mode"></picture></div>
+  </div>
+</section>
+
+<section class="block wrap" id="safety">
+  <div class="center">
+    <div class="kicker">Safety</div>
+    <h2 class="title">Careful by design</h2>
+    <p class="sub">A cleaner earns trust by what it refuses to do.</p>
+  </div>
+  <div class="safe">
+    <div class="card"><div class="ic"><svg><use href="#i-eye"/></svg></div><div><h3>Preview before every action</h3><p>You see what will change and how much space it frees before anything happens.</p></div></div>
+    <div class="card"><div class="ic"><svg><use href="#i-lock"/></svg></div><div><h3>Your files stay yours</h3><p>Documents, Desktop, Pictures and Downloads are never touched on their own. Files that look personal always need your tick.</p></div></div>
+    <div class="card"><div class="ic"><svg><use href="#i-undo"/></svg></div><div><h3>Every change is recorded</h3><p>History lists what was done, and startup and Boost changes can be undone.</p></div></div>
+    <div class="card"><div class="ic"><svg><use href="#i-shield"/></svg></div><div><h3>AI can only make things safer</h3><p>It can flag a file as risky. It can never clear a file the rules see as yours.</p></div></div>
+  </div>
+</section>
+
+<section class="block wrap" id="download">
+  <div class="center">
+    <div class="kicker">Download</div>
+    <h2 class="title">Get Sweeplark</h2>
+    <p class="sub">Free forever. Works offline. The app checks GitHub for new versions and asks before updating.</p>
+  </div>
+  <div class="dl">
+    <div class="dl-head">
+      <div><h3>Sweeplark for Windows</h3><p>Latest version from GitHub Releases</p></div>
+      <a class="btn primary" href="https://github.com/KartikLangwan/sweeplark/releases/latest"><svg><use href="#i-down"/></svg>Download latest</a>
+    </div>
+    <div class="files">
+      <div class="file"><strong>Installer · recommended</strong><code>Sweeplark-x.y.z-Setup.exe</code><p>About 4 MB. Installs for your user without admin rights and starts with Windows in the tray.</p></div>
+      <div class="file"><strong>Portable</strong><code>Sweeplark-x.y.z-Portable.exe</code><p>One file, no install. Keeps its data in a folder next to it. Needs the Microsoft Edge WebView2 Runtime, already part of Windows 11.</p></div>
+    </div>
+    <div class="req"><span><b>Needs</b> Windows 10 or 11, 64-bit</span><span><b>Checksums</b> SHA256SUMS.txt on every release</span><span><b>License</b> GPL-3.0</span></div>
+  </div>
+  <p class="note center">Not code-signed yet. If Windows SmartScreen appears, choose <b>More info</b>, then <b>Run anyway</b>.</p>
+</section>
+
+<section class="block wrap" id="faq">
+  <div class="center"><div class="kicker">FAQ</div><h2 class="title">Questions</h2></div>
+  <div class="faq narrow">
+    <details><summary>Is it really free? What is the catch?</summary><p>It is free and open source under GPL-3.0. There are no ads, no account and no telemetry. The app only talks to GitHub to check for updates, and to download an AI model if you ask for one.</p></details>
+    <details><summary>Will it delete my personal files?</summary><p>No. Personal folders are never cleaned on their own, and anything that looks like your own document, photo or installer is held back until you tick it. Those go to the Recycle Bin so you can restore them.</p></details>
+    <details><summary>Do I need the AI?</summary><p>No. Cleaning, Boost, Optimizer, Monitor and Auto all work without it. The AI is an optional helper that explains things and suggests actions you confirm.</p></details>
+    <details><summary>Why can't it show my CPU temperature?</summary><p>Windows has no built-in way to read it. Sweeplark shows it automatically when LibreHardwareMonitor is running. Everything else on the Monitor page needs nothing extra.</p></details>
+    <details><summary>Can I undo what it did?</summary><p>Yes where it makes sense. Startup changes, Boost and the Optimizer tweaks can be reversed from History, and a Windows restore point is created before system-level tweaks.</p></details>
+    <details><summary>Does it work in Hindi?</summary><p>The app and the assistant speak English and Hinglish. Pick the language in Settings.</p></details>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <div>© Sweeplark · Made by <a href="https://kartiklangwan.runs-on.dev"><b>Kartik Langwan</b></a> in Delhi, India</div>
+    <nav aria-label="Links">
+      <a href="https://github.com/KartikLangwan/sweeplark">GitHub</a>
+      <a href="https://github.com/KartikLangwan/sweeplark/releases">Releases</a>
+      <a href="https://github.com/KartikLangwan/sweeplark/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/KartikLangwan/sweeplark/blob/main/docs/SAFETY.md">Safety notes</a>
+      <a href="https://github.com/KartikLangwan/sweeplark/issues/new">Report a problem</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
