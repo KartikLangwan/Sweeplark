@@ -491,4 +491,31 @@ mod tests {
         assert_eq!(partly.recycle_bin_min_age_days, 30);
         assert_eq!(partly.language, Lang::En);
     }
+
+    #[test]
+    fn auto_mode_is_off_by_default_and_survives_old_and_odd_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("settings.json");
+        // A file from before Auto existed: Auto is simply off with safe defaults.
+        std::fs::write(&p, r#"{"recycle_bin_min_age_days":14}"#).unwrap();
+        let s = Settings::load(&p);
+        assert!(!s.auto.enabled && !s.auto.use_ai && !s.auto.eco_cpu && !s.auto.eco_gpu && !s.auto.purge_standby);
+        assert_eq!(s.auto.interval_minutes, 10);
+        assert!(s.auto.cleaners.iter().any(|c| c == "windows.temp.user"));
+        // Wild values are pulled back; blank cleaner ids are dropped.
+        let mut odd = Settings::default();
+        odd.auto.interval_minutes = 0;
+        odd.auto.ram_limit_percent = 1;
+        odd.auto.cpu_limit_percent = 255;
+        odd.auto.gpu_limit_percent = 0;
+        odd.auto.cleaners = vec!["".into(), "  ".into(), "windows.temp.user".into()];
+        let f = odd.sanitized();
+        assert_eq!(f.auto.interval_minutes, 1);
+        assert_eq!(f.auto.ram_limit_percent, 60);
+        assert_eq!(f.auto.cpu_limit_percent, 99);
+        assert_eq!(f.auto.gpu_limit_percent, 50);
+        assert_eq!(f.auto.cleaners, vec!["windows.temp.user".to_string()]);
+        let big = Settings { auto: AutoSettings { interval_minutes: 999_999, ..Default::default() }, ..Default::default() }.sanitized();
+        assert_eq!(big.auto.interval_minutes, 1440);
+    }
 }

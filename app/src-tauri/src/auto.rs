@@ -85,10 +85,17 @@ fn run_once(app: &AppHandle) {
         let p = st.ram_used as f64 / st.ram_total.max(1) as f64 * 100.0;
         pct = Some(p);
         if a.free_ram && p >= f64::from(a.ram_limit_percent) {
-            let opts = BoostOptions { trim_ram: true, purge_standby: a.purge_standby && sweeplark_core::platform::system::is_admin(), ..Default::default() };
+            let opts = BoostOptions {
+                trim_ram: true,
+                purge_standby: a.purge_standby && sweeplark_core::platform::system::is_admin(),
+                ..Default::default()
+            };
             let r = boost::apply(&mut m, &opts, &s.boost.never, None);
             ram_freed = r.ram_before.saturating_sub(r.ram_after);
-            sweeplark_core::log::info(&format!("Auto mode: RAM at {p:.0}%, freed {ram_freed} bytes from {} processes", r.trimmed));
+            sweeplark_core::log::info(&format!(
+                "Auto mode: RAM at {p:.0}%, freed {ram_freed} bytes from {} processes",
+                r.trimmed
+            ));
         }
     }
 
@@ -109,11 +116,19 @@ fn run_once(app: &AppHandle) {
             }
         }
         let cpu = cpu_sum / 3.0;
-        let gpu = if gpu_seen > 0 { Some(gpu_sum / gpu_seen as f32) } else { None };
+        let gpu = if gpu_seen > 0 {
+            Some(gpu_sum / gpu_seen as f32)
+        } else {
+            None
+        };
         let cpu_hot = a.eco_cpu && cpu >= f32::from(a.cpu_limit_percent);
         let gpu_hot = a.eco_gpu && gpu.is_some_and(|g| g >= f32::from(a.gpu_limit_percent));
         if cpu_hot || gpu_hot {
-            let opts = BoostOptions { eco_cpu: cpu_hot, eco_gpu: gpu_hot, ..Default::default() };
+            let opts = BoostOptions {
+                eco_cpu: cpu_hot,
+                eco_gpu: gpu_hot,
+                ..Default::default()
+            };
             let report = boost::apply(&mut m, &opts, &s.boost.never, None);
             eco_apps = report.eco.len() as u32;
             let revert = report.revert_steps();
@@ -265,7 +280,14 @@ pub fn run_now(app: &AppHandle) {
         }
         r.running = true;
     }
-    run_once(app);
+    // A bug in one check must never leave Auto stuck as "running" or stop the timer.
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_once(app))).is_err() {
+        sweeplark_core::log::error("Auto mode: a check failed unexpectedly");
+        if let Ok(mut r) = rt().lock() {
+            r.status.last_error =
+                Some("The last check failed unexpectedly; it will try again next time.".into());
+        }
+    }
     if let Ok(mut r) = rt().lock() {
         r.running = false;
         r.last_run = Some(Instant::now());

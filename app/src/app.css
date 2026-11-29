@@ -208,3 +208,6 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--teal); c
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* Long names (apps, paths) wrap instead of pushing the page sideways. */
+.page p { overflow-wrap: anywhere; }

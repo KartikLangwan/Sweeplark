@@ -140,7 +140,8 @@
   .stat strong { font-size: 26px; font-weight: 650; }
   .stat .muted { font-size: 12.5px; }
   .tip { display: flex; align-items: center; gap: 12px; }
-  .tip p { color: var(--ink); }
+  .tip { min-width: 0; }
+  .tip p { color: var(--ink); min-width: 0; overflow-wrap: anywhere; }
   .tip-ic { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; background: var(--teal-soft); color: var(--teal-text); flex: none; }
 
   .toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -156,5 +157,5 @@
   .list > .item { padding: 14px 4px; }
 
   .loading { display: flex; align-items: center; gap: 14px; padding: 22px 24px; }
-  @media (max-width: 760px) { .summary { grid-template-columns: 1fr 1fr; } .tip { grid-column: 1 / -1; } }
+  @media (max-width: 900px) { .summary { grid-template-columns: 1fr 1fr; } .tip { grid-column: 1 / -1; } }
 </style>
