@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**More Auto, accurate security status.**
+- **Auto, more:** it can also calm background apps that keep the GPU busy (own limit), and empty Windows' standby memory when freeing RAM (administrator only). Everything is off until you choose it, and each action is recorded in Messages and History.
+- **Security is shown accurately:** if another antivirus (or firewall) is on, Microsoft Defender (or the Windows firewall) being off is no longer reported as a problem on Home, Health, alerts or the health score; the page shows the active product instead. Values Windows could not read are hidden rather than guessed.
+- **Home:** the first CPU/RAM numbers use the live Task Manager-style reading, and an Auto status strip links to the Auto page.
+
 **Auto mode, accurate Monitor, clearer errors.**
 - **Auto (new page):** set once, then it works in the background. Every 5 min to 6 h (you choose) it checks RAM and, above your limit, frees RAM from background apps; it cleans only the *safe* junk you tick (never files that look like yours); optionally calms busy background apps when the CPU stays high (undoable in History). Each time it does something it leaves a message in Messages and, if allowed, a notification. Optional offline AI (off by default, your choice of downloaded model) can word that message; it loads for a moment only when RAM is not tight, then unloads.
 - **Monitor now matches Task Manager:** CPU % uses Windows' "Processor Utility", speed is the real current clock, the process count is Windows' own, GPU % is the busiest engine (not 3D only; per process too), memory is the private working set, and VRAM no longer adds integrated + dedicated together. CPU temperature still needs a sensor reader (LibreHardwareMonitor), because Windows has no built-in CPU temperature.

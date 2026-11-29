@@ -103,10 +103,20 @@
         <div class="card-title"><Icon name="shield" /><h3>{t("Security", "Suraksha")}</h3><span class="spacer"></span><button class="btn small" onclick={() => api.openSecurity()}>Windows Security</button></div>
         {#if h.security}
           <div class="kvs">
-            <div class="kv"><span>Microsoft Defender</span><strong class:bad={h.security.defender_antivirus_enabled === false}>{h.security.defender_antivirus_enabled === false ? t("Off", "Band") : t("On", "Chalu")}</strong></div>
-            <div class="kv"><span>{t("Real-time protection", "Real-time suraksha")}</span><strong class:bad={h.security.defender_realtime_enabled === false}>{h.security.defender_realtime_enabled === false ? t("Off", "Band") : t("On", "Chalu")}</strong></div>
-            <div class="kv"><span>{t("Virus definitions", "Virus jaankari")}</span><strong>{t(`${h.security.defender_signature_age_days ?? "?"} days old`, `${h.security.defender_signature_age_days ?? "?"} din purani`)}</strong></div>
-            {#each h.security.firewall_profiles as [n, ok]}<div class="kv"><span>Firewall ({n})</span><strong class:bad={!ok}>{ok ? t("On", "Chalu") : t("Off", "Band")}</strong></div>{/each}
+            {#if h.security.other_antivirus}
+              <!-- Another antivirus is active: Windows turns Defender off by itself, so it is not shown as a problem. -->
+              <div class="kv"><span>{t("Antivirus", "Antivirus")}</span><strong>{h.security.other_antivirus} · {t("On", "Chalu")}</strong></div>
+              <p class="muted small">{t("Microsoft Defender steps aside while another antivirus is on. That is normal.", "Doosra antivirus chalu ho toh Microsoft Defender khud hat jata hai. Yeh normal hai.")}</p>
+            {:else if h.security.defender_antivirus_enabled != null || h.security.defender_realtime_enabled != null}
+              <div class="kv"><span>Microsoft Defender</span><strong class:bad={h.security.defender_antivirus_enabled === false}>{h.security.defender_antivirus_enabled === false ? t("Off", "Band") : t("On", "Chalu")}</strong></div>
+              {#if h.security.defender_realtime_enabled != null}<div class="kv"><span>{t("Real-time protection", "Real-time suraksha")}</span><strong class:bad={h.security.defender_realtime_enabled === false}>{h.security.defender_realtime_enabled ? t("On", "Chalu") : t("Off", "Band")}</strong></div>{/if}
+              {#if h.security.defender_signature_age_days != null}<div class="kv"><span>{t("Virus definitions", "Virus jaankari")}</span><strong>{t(`${h.security.defender_signature_age_days} days old`, `${h.security.defender_signature_age_days} din purani`)}</strong></div>{/if}
+            {/if}
+            {#if h.security.other_firewall}
+              <div class="kv"><span>Firewall</span><strong>{h.security.other_firewall} · {t("On", "Chalu")}</strong></div>
+            {:else}
+              {#each h.security.firewall_profiles as [n, ok]}<div class="kv"><span>Firewall ({n})</span><strong class:bad={!ok}>{ok ? t("On", "Chalu") : t("Off", "Band")}</strong></div>{/each}
+            {/if}
           </div>
         {:else}<p class="muted small">{t("Not available (another antivirus may be installed).", "Jaankari nahi mili (shayad koi doosra antivirus hai).")}</p>{/if}
       </div>

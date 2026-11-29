@@ -41,7 +41,8 @@ export interface Health {
   battery: { percent: number | null; charging: boolean | null; on_ac_power: boolean | null;
     design_capacity_mwh: number | null; full_charge_capacity_mwh: number | null } | null;
   security: { defender_antivirus_enabled: boolean | null; defender_realtime_enabled: boolean | null;
-    defender_signature_age_days: number | null; firewall_profiles: [string, boolean][] } | null;
+    defender_signature_age_days: number | null; firewall_profiles: [string, boolean][];
+    other_antivirus: string | null; other_firewall: string | null } | null;
   physical_disks: { name: string; media: string; health: string; size_bytes: number }[];
 }
 
@@ -136,7 +137,7 @@ export interface Settings {
 }
 export interface AutoSettings {
   enabled: boolean; interval_minutes: number; ram_limit_percent: number; free_ram: boolean; clean_junk: boolean;
-  cleaners: string[]; notify: boolean; eco_cpu: boolean; cpu_limit_percent: number; use_ai: boolean; ai_tier: Tier | null;
+  cleaners: string[]; notify: boolean; eco_cpu: boolean; cpu_limit_percent: number; eco_gpu: boolean; gpu_limit_percent: number; purge_standby: boolean; use_ai: boolean; ai_tier: Tier | null;
 }
 export interface AutoStatus {
   last_at: string | null; last_ram_percent: number | null; last_ram_freed: number; last_junk_freed: number; last_eco_apps: number;

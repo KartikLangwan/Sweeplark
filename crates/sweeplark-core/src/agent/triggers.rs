@@ -114,7 +114,7 @@ pub fn evaluate(recent: &[Sample], health: Option<&HealthSnapshot>, new_startup:
     }
 
     if let Some(sec) = health.and_then(|h| h.security.as_ref())
-        && (sec.defender_realtime_enabled == Some(false) || sec.firewall_profiles.iter().any(|(_, on)| !on))
+        && (sec.defender_problem() || sec.firewall_problem())
     {
         out.push(Alert {
             key: "security.off".into(),

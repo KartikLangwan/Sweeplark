@@ -6,7 +6,7 @@
   import FindingCard from "../components/FindingCard.svelte";
   import { api } from "../lib/api";
   import { bytes, pct, uptime } from "../lib/format";
-  import { go, toast, ui , t } from "../lib/state.svelte";
+  import { go, toast, ui, t } from "../lib/state.svelte";
   import type { Health, Message } from "../lib/types";
   import { jobs, results, runJob } from "../lib/jobs.svelte";
   import { tipAt } from "../lib/tips";
@@ -29,7 +29,11 @@
   ]);
 
   onMount(() => {
-    api.health(true).then((h) => (health = h));
+    // The first health snapshot has no CPU baseline yet: replace its CPU/RAM with the live (Task Manager-style) numbers right away.
+    api.health(true).then(async (h) => {
+      health = h;
+      try { const l = await api.live(); health = { ...h, memory_used: l.ram_used, memory_total: l.ram_total, cpu_percent: l.cpu_percent }; } catch { /* keep the snapshot */ }
+    });
     api.inbox().then((b) => (latest = b.messages.find((m) => m.kind === "daily" || m.kind === "weekly") ?? null));
     const tips = setInterval(() => (tipN += 1), 6000);
     // Light refresh: the shared live monitor, not a full health snapshot.
@@ -47,7 +51,7 @@
     s -= Math.max(0, diskUsed - 80) * 1.2;
     s -= Math.max(0, health.cpu_percent - 70) * 0.4;
     if (health.uptime_secs > 7 * 86400) s -= 6;
-    if (health.security?.defender_realtime_enabled === false) s -= 25;
+    if (health.security && !health.security.other_antivirus && health.security.defender_realtime_enabled === false) s -= 25;
     if (plan) s -= Math.min(10, plan.auto_fix_bytes / 1024 ** 3 * 2);
     return Math.max(5, Math.round(s));
   });
@@ -82,6 +86,15 @@
     <p class="muted">{health ? `${health.os} · ${health.cpu_brand}` : t("Reading your PC…", "PC ki jaankari aa rahi hai…")}</p>
   </div>
 </header>
+
+<button class="card auto-strip" onclick={() => go("auto")} aria-label={t("Open Auto settings", "Auto settings kholein")}>
+  <span class="dot" class:on={ui.settings?.auto.enabled}></span>
+  <span class="grow"><strong>{ui.settings?.auto.enabled ? t("Auto is on", "Auto chalu hai") : t("Auto is off", "Auto band hai")}</strong>
+    <span class="muted small">{ui.settings?.auto.enabled
+      ? t(`Keeps RAM and junk in check every ${ui.settings.auto.interval_minutes} min.`, `Har ${ui.settings.auto.interval_minutes} min mein RAM aur kachra sambhalta hai.`)
+      : t("Turn it on to let Sweeplark keep your PC tidy by itself.", "Chalu karein, Sweeplark khud PC saaf rakhega.")}</span></span>
+  <Icon name="chevron" size={16} />
+</button>
 
 <section class="hero card">
   <Ring value={score} size={150} stroke={13} label={health ? String(score) : "–"} sub={t("health score", "sehat score")} tone={score < 50 ? "red" : score < 70 ? "amber" : "teal"} />
@@ -146,9 +159,11 @@
   <div class="card stat">
     <div class="row"><span class="ic"><Icon name="shield" /></span><span class="muted">{t("Security", "Suraksha")}</span></div>
     {#if health?.security}
-      {@const ok = health.security.defender_realtime_enabled !== false && health.security.firewall_profiles.every(([, on]) => on)}
-      <strong class:warn={!ok}>{ok ? t("Protected", "Surakshit") : t("Check this", "Dhyan dein")}</strong>
-      <span class="muted small">Defender {health.security.defender_realtime_enabled === false ? t("off", "band") : t("on", "chalu")} · Firewall {health.security.firewall_profiles.every(([, on]) => on) ? t("on", "chalu") : t("off", "band")}</span>
+      {@const sec = health.security}
+      {@const avOk = !!sec.other_antivirus || sec.defender_realtime_enabled !== false}
+      {@const fwOk = !!sec.other_firewall || sec.firewall_profiles.every(([, on]) => on)}
+      <strong class:warn={!(avOk && fwOk)}>{avOk && fwOk ? t("Protected", "Surakshit") : t("Check this", "Dhyan dein")}</strong>
+      <span class="muted small">{sec.other_antivirus ?? "Defender"} {avOk ? t("on", "chalu") : t("off", "band")} · Firewall {fwOk ? t("on", "chalu") : t("off", "band")}</span>
     {:else}
       <strong>–</strong><span class="muted small">{health ? t("Not available", "Jaankari nahi mili") : ""}</span>
     {/if}
@@ -237,4 +252,9 @@
     .actions { grid-template-columns: repeat(2, 1fr); }
     .two { grid-template-columns: 1fr; }
   }
+  .auto-strip { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 16px; margin-bottom: 14px; text-align: left; cursor: pointer; color: inherit; font: inherit; }
+  .auto-strip .grow { flex: 1; display: flex; flex-direction: column; gap: 1px; }
+  .auto-strip:hover { background: var(--surface-3); }
+  .auto-strip .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line-strong); flex: none; }
+  .auto-strip .dot.on { background: var(--teal); box-shadow: 0 0 0 4px var(--teal-soft); }
 </style>

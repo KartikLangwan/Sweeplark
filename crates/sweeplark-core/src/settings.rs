@@ -70,6 +70,11 @@ pub struct AutoSettings {
     /// Recorded in History so it can be undone.
     pub eco_cpu: bool,
     pub cpu_limit_percent: u8,
+    /// Same for apps that keep the graphics card busy in the background.
+    pub eco_gpu: bool,
+    pub gpu_limit_percent: u8,
+    /// When freeing RAM, also empty Windows' standby list (needs administrator).
+    pub purge_standby: bool,
     /// Let the offline AI write the message about what Auto did. Off by default: Auto works
     /// fine with plain rules. The model is loaded only for that moment and unloaded again.
     pub use_ai: bool,
@@ -100,6 +105,9 @@ impl Default for AutoSettings {
             notify: true,
             eco_cpu: false,
             cpu_limit_percent: 90,
+            eco_gpu: false,
+            gpu_limit_percent: 90,
+            purge_standby: false,
             use_ai: false,
             ai_tier: None,
         }
@@ -419,6 +427,7 @@ impl Settings {
         self.auto.interval_minutes = self.auto.interval_minutes.clamp(1, 1440);
         self.auto.ram_limit_percent = self.auto.ram_limit_percent.clamp(60, 97);
         self.auto.cpu_limit_percent = self.auto.cpu_limit_percent.clamp(50, 99);
+        self.auto.gpu_limit_percent = self.auto.gpu_limit_percent.clamp(50, 99);
         self.auto.cleaners.retain(|c| !c.trim().is_empty());
         self.auto.cleaners.dedup();
         self

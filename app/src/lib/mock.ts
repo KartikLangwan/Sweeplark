@@ -32,7 +32,7 @@ const health: Health = {
   temperatures: [{ label: "CPU", celsius: 61 }, { label: "Motherboard sensor (ACPI\\ThermalZone\\TZ00_0)", celsius: 41 }],
   battery: { percent: 76, charging: false, on_ac_power: false, design_capacity_mwh: 56000, full_charge_capacity_mwh: 43100 },
   security: { defender_antivirus_enabled: true, defender_realtime_enabled: true, defender_signature_age_days: 1,
-    firewall_profiles: [["Domain", true], ["Private", true], ["Public", true]] },
+    other_antivirus: null, other_firewall: null, firewall_profiles: [["Domain", true], ["Private", true], ["Public", true]] },
   physical_disks: [{ name: "NVMe WDC SN530 256GB", media: "SSD", health: "Healthy", size_bytes: 256 * GB }],
 };
 
@@ -97,7 +97,7 @@ let settings: Settings = {
   ai: { enabled: true, tier: "balanced", use_gpu: true, unload_after_secs: 120, review_files: true, write_summaries: true, provider: "local", api: { preset: "gemini", base_url: "", model: "", tool_calling: true }, tool_calling: true },
   check_updates: true, skipped_version: null,
   boost: { never: [], auto_game: false, ram_guard: false, ram_guard_percent: 88 },
-  auto: { enabled: false, interval_minutes: 10, ram_limit_percent: 85, free_ram: true, clean_junk: true, cleaners: ["windows.temp.user", "windows.thumbnails"], notify: true, eco_cpu: false, cpu_limit_percent: 90, use_ai: false, ai_tier: null },
+  auto: { enabled: false, interval_minutes: 10, ram_limit_percent: 85, free_ram: true, clean_junk: true, cleaners: ["windows.temp.user", "windows.thumbnails"], notify: true, eco_cpu: false, cpu_limit_percent: 90, eco_gpu: false, gpu_limit_percent: 90, purge_standby: false, use_ai: false, ai_tier: null },
   restore_point_before_tweaks: true, rev: 0,
 };
 

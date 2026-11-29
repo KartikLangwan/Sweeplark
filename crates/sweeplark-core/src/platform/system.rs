@@ -10,6 +10,23 @@ pub struct SecurityStatus {
     pub defender_signature_age_days: Option<u32>,
     /// Firewall profile name ("Domain", "Private", "Public") and whether it is on.
     pub firewall_profiles: Vec<(String, bool)>,
+    /// A non-Microsoft antivirus that Windows Security Center reports as ON. When there is one,
+    /// Defender being off is normal (Windows turns it off by itself) and must not be flagged.
+    pub other_antivirus: Option<String>,
+    /// Same for a non-Microsoft firewall: then the Windows firewall profiles may be off.
+    pub other_firewall: Option<String>,
+}
+
+impl SecurityStatus {
+    /// Defender is really off and nothing else protects the PC.
+    pub fn defender_problem(&self) -> bool {
+        self.other_antivirus.is_none()
+            && (self.defender_realtime_enabled == Some(false) || self.defender_antivirus_enabled == Some(false))
+    }
+    /// Windows firewall profiles are off and no other firewall product is active.
+    pub fn firewall_problem(&self) -> bool {
+        self.other_firewall.is_none() && self.firewall_profiles.iter().any(|(_, on)| !on)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -620,6 +637,23 @@ mod win {
             status.defender_realtime_enabled = as_bool(row.get("RealTimeProtectionEnabled"));
             status.defender_signature_age_days =
                 as_u64(row.get("AntivirusSignatureAge")).and_then(|v| u32::try_from(v).ok());
+        }
+        // What Windows Security Center knows: also covers third-party products. productState
+        // 0x1000 in the high part means "on".
+        for (class, slot) in [("AntiVirusProduct", 0), ("FirewallProduct", 1)] {
+            if let Some(rows) = query(r"ROOT\SecurityCenter2", &format!("SELECT displayName, productState FROM {class}")) {
+                let found = rows.iter().find_map(|r| {
+                    let name = as_string(r.get("displayName"))?;
+                    let on = as_u64(r.get("productState")).is_some_and(|st| st & 0xF000 == 0x1000);
+                    let ours = name.to_lowercase().contains("defender") || name.to_lowercase().contains("windows");
+                    (on && !ours).then_some(name)
+                });
+                if slot == 0 {
+                    status.other_antivirus = found;
+                } else {
+                    status.other_firewall = found;
+                }
+            }
         }
         if let Some(rows) = query(r"ROOT\StandardCimv2", "SELECT Name, Enabled FROM MSFT_NetFirewallProfile") {
             for row in rows {

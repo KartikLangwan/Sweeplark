@@ -94,6 +94,8 @@
     <div class="setting"><div><strong>{t("Free RAM when it is high", "RAM zyada ho toh khaali karein")}</strong><p class="muted small">{t("Background apps give back memory they are not using. The app you are using is left alone.", "Background apps wo memory lautati hain jo kaam nahi aa rahi. Jo app aap use kar rahe hain use nahi chhuta.")}</p></div>
       <Toggle controlled checked={a.free_ram} onchange={(v) => set({ free_ram: v })} label={t("Free RAM when it is high", "RAM zyada ho toh khaali karein")} /></div>
     {#if a.free_ram}
+      <div class="setting"><div><strong>{t("Also empty Windows' standby memory", "Windows ki standby memory bhi khaali karein")}</strong><p class="muted small">{t("Cached memory Windows keeps for speed. Needs administrator; without it this does nothing.", "Windows jo cache memory speed ke liye rakhta hai. Admin chahiye; bina admin ke kuch nahi karta.")}{#if !ui.info?.is_admin} <b>{t("Not running as administrator now.", "Abhi admin mode mein nahi.")}</b>{/if}</p></div>
+        <Toggle controlled checked={a.purge_standby} onchange={(v) => set({ purge_standby: v })} label={t("Also empty Windows' standby memory", "Windows ki standby memory bhi khaali karein")} /></div>
       <div class="setting"><div><strong>{t("RAM limit", "RAM ki seema")}</strong><p class="muted small">{t(`Acts when RAM use is ${a.ram_limit_percent}% or more.`, `RAM ${a.ram_limit_percent}% ya usse zyada ho toh kaam shuru.`)}</p></div>
         <div class="row"><input type="range" min="60" max="95" step="1" value={a.ram_limit_percent} onchange={(e) => set({ ram_limit_percent: Number((e.target as HTMLInputElement).value) })} aria-label={t("RAM limit", "RAM ki seema")} /><span class="num pct">{a.ram_limit_percent}%</span></div></div>
     {/if}
@@ -116,12 +118,22 @@
   </section>
 
   <section class="card sec" class:dim={!a.enabled}>
-    <div class="card-title"><Icon name="cpu" /><h2>{t("Calm busy apps", "Bhari apps ko shaant karein")}</h2></div>
+    <div class="card-title"><Icon name="cpu" /><h2>{t("Calm busy apps (CPU and GPU)", "Bhari apps ko shaant karein (CPU aur GPU)")}</h2></div>
     <div class="setting"><div><strong>{t("Calm background apps when the CPU is busy", "CPU busy ho toh background apps shaant")}</strong><p class="muted small">{t("Uses Windows Efficiency mode on the heaviest background apps. It is recorded in History and can be undone. Apps on your never-touch list are skipped.", "Sabse bhari background apps par Windows Efficiency mode. History mein likha jata hai, undo ho sakta hai. Never-touch list wali apps chhodi jaati hain.")}</p></div>
       <Toggle controlled checked={a.eco_cpu} onchange={(v) => set({ eco_cpu: v })} label={t("Calm background apps when the CPU is busy", "CPU busy ho toh background apps shaant")} /></div>
     {#if a.eco_cpu}
       <div class="setting"><div><strong>{t("CPU limit", "CPU ki seema")}</strong><p class="muted small">{t(`Acts when CPU use averages ${a.cpu_limit_percent}% or more over a few seconds.`, `CPU kuch seconds ka average ${a.cpu_limit_percent}% ya zyada ho toh kaam shuru.`)}</p></div>
         <div class="row"><input type="range" min="50" max="99" step="1" value={a.cpu_limit_percent} onchange={(e) => set({ cpu_limit_percent: Number((e.target as HTMLInputElement).value) })} aria-label={t("CPU limit", "CPU ki seema")} /><span class="num pct">{a.cpu_limit_percent}%</span></div></div>
+    {/if}
+  </section>
+
+  <section class="card sec" class:dim={!a.enabled}>
+    <div class="card-title"><Icon name="pulse" /><h2>{t("Calm apps hogging the graphics card", "GPU par bojh daalne wali apps")}</h2></div>
+    <div class="setting"><div><strong>{t("Calm background apps when the GPU is busy", "GPU busy ho toh background apps shaant")}</strong><p class="muted small">{t("Same Efficiency mode, for apps using the graphics card in the background. The app in front is never touched. Undoable in History.", "Wahi Efficiency mode, un apps ke liye jo background mein GPU use kar rahi hain. Saamne wali app ko nahi chhuta. History se undo.")}</p></div>
+      <Toggle controlled checked={a.eco_gpu} onchange={(v) => set({ eco_gpu: v })} label={t("Calm background apps when the GPU is busy", "GPU busy ho toh background apps shaant")} /></div>
+    {#if a.eco_gpu}
+      <div class="setting"><div><strong>{t("GPU limit", "GPU ki seema")}</strong><p class="muted small">{t(`Acts when GPU use averages ${a.gpu_limit_percent}% or more.`, `GPU average ${a.gpu_limit_percent}% ya zyada ho toh kaam shuru.`)}</p></div>
+        <div class="row"><input type="range" min="50" max="99" step="1" value={a.gpu_limit_percent} onchange={(e) => set({ gpu_limit_percent: Number((e.target as HTMLInputElement).value) })} aria-label={t("GPU limit", "GPU ki seema")} /><span class="num pct">{a.gpu_limit_percent}%</span></div></div>
     {/if}
   </section>
 

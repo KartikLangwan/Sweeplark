@@ -265,7 +265,8 @@ pub fn analyze(
 
     // Security
     if let Some(sec) = &health.security {
-        if sec.defender_realtime_enabled == Some(false) || sec.defender_antivirus_enabled == Some(false) {
+        // With another antivirus running, Windows turns Defender off by itself: not a problem.
+        if sec.defender_problem() {
             out.push(finding(
                 "security.defender_off",
                 Critical,
@@ -278,7 +279,8 @@ pub fn analyze(
                 ),
                 Some(SuggestedAction::OpenWindowsSecurity),
             ));
-        } else if let Some(age) = sec.defender_signature_age_days
+        } else if sec.other_antivirus.is_none()
+            && let Some(age) = sec.defender_signature_age_days
             && age > 7
         {
             out.push(finding(
@@ -295,7 +297,7 @@ pub fn analyze(
             ));
         }
         let off: Vec<&str> = sec.firewall_profiles.iter().filter(|(_, on)| !on).map(|(n, _)| n.as_str()).collect();
-        if !off.is_empty() {
+        if !off.is_empty() && sec.firewall_problem() {
             let profiles = off.join(", ");
             out.push(finding(
                 "security.firewall_off",
@@ -499,6 +501,7 @@ mod tests {
                 defender_realtime_enabled: Some(false),
                 defender_signature_age_days: Some(1),
                 firewall_profiles: vec![("Public".into(), true)],
+                ..Default::default()
             }),
             physical_disks: vec![],
         }
@@ -545,5 +548,15 @@ mod tests {
         let en = ask("why is my pc slow", &analyze(&health(), None, None, Lang::En), Lang::En);
         assert!(en.text.starts_with("Here is what is slowing"));
         assert!(en.text.contains("RAM is"));
+    }
+
+    #[test]
+    fn defender_off_is_fine_with_another_antivirus() {
+        let mut h = health();
+        if let Some(sec) = h.security.as_mut() {
+            sec.other_antivirus = Some("Bitdefender".into());
+        }
+        let ids: Vec<_> = analyze(&h, None, None, Lang::En).into_iter().map(|f| f.id).collect();
+        assert!(!ids.contains(&"security.defender_off".to_string()));
     }
 }

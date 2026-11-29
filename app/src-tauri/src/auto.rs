@@ -77,7 +77,7 @@ fn run_once(app: &AppHandle) {
     let a = &s.auto;
     let mut error: Option<String> = None;
 
-    // 1. RAM
+    // 1. RAM: above the limit, background apps give memory back (and, if allowed, the standby list is emptied).
     let mut pct = None;
     let mut ram_freed = 0u64;
     if let Ok(mut m) = state.boost_monitor.lock() {
@@ -85,40 +85,49 @@ fn run_once(app: &AppHandle) {
         let p = st.ram_used as f64 / st.ram_total.max(1) as f64 * 100.0;
         pct = Some(p);
         if a.free_ram && p >= f64::from(a.ram_limit_percent) {
-            let (freed, trimmed) = boost::ram_guard(&mut m, &s.boost.never);
-            ram_freed = freed;
-            sweeplark_core::log::info(&format!(
-                "Auto mode: RAM at {p:.0}%, freed {freed} bytes from {trimmed} processes"
-            ));
+            let opts = BoostOptions { trim_ram: true, purge_standby: a.purge_standby && sweeplark_core::platform::system::is_admin(), ..Default::default() };
+            let r = boost::apply(&mut m, &opts, &s.boost.never, None);
+            ram_freed = r.ram_before.saturating_sub(r.ram_after);
+            sweeplark_core::log::info(&format!("Auto mode: RAM at {p:.0}%, freed {ram_freed} bytes from {} processes", r.trimmed));
         }
     }
 
-    // 1b. CPU: if it stays high, calm heavy background apps (Efficiency mode, undoable in History).
+    // 1b. CPU / GPU: if either stays high, calm heavy background apps (Efficiency mode, undoable in History).
     let mut eco_apps = 0u32;
-    if a.eco_cpu
+    if (a.eco_cpu || a.eco_gpu)
         && let Ok(mut m) = state.boost_monitor.lock()
     {
-        // Average a few short samples: one reading of CPU is too jumpy to act on.
-        let mut sum = 0.0f32;
+        // Average a few short samples: one reading is too jumpy to act on.
+        let (mut cpu_sum, mut gpu_sum, mut gpu_seen) = (0.0f32, 0.0f32, 0u32);
         for _ in 0..3 {
             std::thread::sleep(Duration::from_millis(700));
-            sum += m.sample().cpu_percent;
+            let st = m.sample();
+            cpu_sum += st.cpu_percent;
+            if let Some(g) = st.gpu_percent {
+                gpu_sum += g;
+                gpu_seen += 1;
+            }
         }
-        let cpu = sum / 3.0;
-        if cpu >= f32::from(a.cpu_limit_percent) {
-            let opts = BoostOptions {
-                eco_cpu: true,
-                ..Default::default()
-            };
+        let cpu = cpu_sum / 3.0;
+        let gpu = if gpu_seen > 0 { Some(gpu_sum / gpu_seen as f32) } else { None };
+        let cpu_hot = a.eco_cpu && cpu >= f32::from(a.cpu_limit_percent);
+        let gpu_hot = a.eco_gpu && gpu.is_some_and(|g| g >= f32::from(a.gpu_limit_percent));
+        if cpu_hot || gpu_hot {
+            let opts = BoostOptions { eco_cpu: cpu_hot, eco_gpu: gpu_hot, ..Default::default() };
             let report = boost::apply(&mut m, &opts, &s.boost.never, None);
             eco_apps = report.eco.len() as u32;
             let revert = report.revert_steps();
             if !revert.is_empty()
                 && let Ok(ledger) = Ledger::open(&state.paths.ledger_db())
             {
+                let what = match (cpu_hot, gpu_hot) {
+                    (true, true) => format!("CPU {cpu:.0}%, GPU {:.0}%", gpu.unwrap_or(0.0)),
+                    (true, false) => format!("CPU {cpu:.0}%"),
+                    _ => format!("GPU {:.0}%", gpu.unwrap_or(0.0)),
+                };
                 let _ = ledger.record(&NewChange {
                     category: "boost".into(),
-                    title: format!("Auto: {eco_apps} background apps calmed (CPU {cpu:.0}%)"),
+                    title: format!("Auto: {eco_apps} background apps calmed ({what})"),
                     risk: Risk::Safe,
                     status: ChangeStatus::Applied,
                     bytes_freed: 0,
