@@ -90,7 +90,11 @@ pub fn check(current: &str) -> Result<Option<UpdateInfo>> {
     }
     // Exactly the installer this app builds, never another "*setup.exe" from the same release.
     let want = format!("Sweeplark-{clean}-Setup.exe");
-    let setup = r.assets.iter().find(|a| a.name == want);
+    // The download must come from GitHub itself, never from another host named in the response.
+    let setup = r
+        .assets
+        .iter()
+        .find(|a| a.name == want && a.browser_download_url.starts_with("https://github.com/"));
     Ok(Some(UpdateInfo {
         version: clean,
         notes: r.body.unwrap_or_default().chars().take(1500).collect(),

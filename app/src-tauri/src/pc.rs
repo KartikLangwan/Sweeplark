@@ -65,6 +65,13 @@ pub async fn tweak_set(app: AppHandle, id: String, on: bool) -> CmdResult<Option
     blocking(move || {
         let state = app.state::<AppState>();
         let t = state.tweaks.get(&id).ok_or("Unknown tweak")?;
+        if on {
+            // Same rule as "Apply recommended": nothing above the user's trust level is switched on.
+            let max_risk = state.settings.lock().map(|s| s.trust_level.max_risk()).unwrap_or(sweeplark_core::Risk::Ask);
+            if t.risk > max_risk {
+                return Err("This change is above your trust level (Settings)".into());
+            }
+        }
         let c = ctx(&app);
         let note = if on && c.is_admin { restore_point_first(&app, t.needs_admin()) } else { None };
         let ledger = state.ledger.lock().map_err(err)?;
@@ -177,6 +184,11 @@ pub async fn storage_recycle(path: String) -> CmdResult<()> {
 /// Show a file or folder in Explorer.
 #[tauri::command]
 pub fn reveal_path(path: String) -> CmdResult<()> {
+    // A network path (\\\\host\\share) would make Explorer sign in to that host: local, existing paths only.
+    let p = std::path::Path::new(path.trim());
+    if path.trim_start().starts_with("\\\\") || path.trim_start().starts_with("//") || !p.is_absolute() || !p.exists() {
+        return Err("Not a local file or folder".into());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

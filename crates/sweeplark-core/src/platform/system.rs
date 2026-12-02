@@ -658,7 +658,8 @@ mod win {
         if let Some(rows) = query(r"ROOT\StandardCimv2", "SELECT Name, Enabled FROM MSFT_NetFirewallProfile") {
             for row in rows {
                 if let (Some(name), Some(enabled)) = (as_string(row.get("Name")), as_u64(row.get("Enabled"))) {
-                    status.firewall_profiles.push((name, enabled == 1));
+                    // 0 = off, 1 = on, 2 = "not configured" (a policy leaves it at the Windows default, which is on).
+                    status.firewall_profiles.push((name, enabled != 0));
                 }
             }
         }

@@ -99,11 +99,13 @@ fn own_ledger(app: &AppHandle) -> CmdResult<Ledger> {
 }
 
 fn settings_of(app: &AppHandle) -> Settings {
+    // A panic elsewhere while the lock was held must not make every scan and clean silently
+    // run with default settings (the user's whitelist and choices would be ignored).
     app.state::<AppState>()
         .settings
         .lock()
-        .map(|s| s.clone())
-        .unwrap_or_default()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 #[derive(Serialize)]
@@ -1061,17 +1063,25 @@ pub async fn ai_apply(app: AppHandle, action: ai::actions::ProposedAction) -> Cm
     match action {
         A::Clean { cleaner_ids } => {
             let a2 = app.clone();
-            let ids = cleaner_ids.clone();
-            blocking(move || {
+            let wanted = cleaner_ids.clone();
+            // The request comes from the window: only cleaners that a fresh scan really offers
+            // (within the user's trust level, never browsing data) may run, whatever it asks for.
+            let cleaner_ids = blocking(move || {
                 let s = settings_of(&a2);
                 let ctx = ScanContext::system(&s);
                 let state = a2.state::<AppState>();
-                let report = cleaner::scan(&state.rules, &ctx, &ScanOptions::from_settings(&s));
-                if !ids.iter().any(|id| report.get(id).is_some()) {
+                let mut opts = ScanOptions::from_settings(&s);
+                opts.include_privacy = false;
+                let report = cleaner::scan(&state.rules, &ctx, &opts);
+                let allowed: Vec<String> = wanted
+                    .into_iter()
+                    .filter(|id| report.get(id).is_some_and(|c| !c.privacy && c.risk <= s.trust_level.max_risk()))
+                    .collect();
+                if allowed.is_empty() {
                     return Err("Nothing to clean any more".to_string());
                 }
                 *state.last_scan.lock().map_err(err)? = Some(report);
-                Ok(())
+                Ok(allowed)
             })
             .await?;
             let r = clean(app, cleaner_ids, true, Vec::new(), false).await?;

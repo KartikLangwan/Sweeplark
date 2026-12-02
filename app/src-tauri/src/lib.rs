@@ -252,18 +252,24 @@ pub fn settings_changed(app: &AppHandle) {
 
 /// The background agent: one tick a minute on its own thread.
 fn start_agent(app: AppHandle) {
-    std::thread::Builder::new()
-        .name("sweeplark-agent".into())
-        .spawn(move || {
-            // Let Windows finish logging in before the first sample.
-            std::thread::sleep(Duration::from_secs(20));
-            loop {
+    let spawned = std::thread::Builder::new().name("sweeplark-agent".into()).spawn(move || {
+        // Let Windows finish logging in before the first sample.
+        std::thread::sleep(Duration::from_secs(20));
+        loop {
+            // A bug in one tick must not end the daily reports and alerts for the rest of the session.
+            let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 host::run_tick(&app);
                 refresh_tray(&app);
-                std::thread::sleep(Duration::from_secs(60));
+            }));
+            if ok.is_err() {
+                sweeplark_core::log::error("agent: a background tick failed unexpectedly; it will try again");
             }
-        })
-        .expect("agent thread");
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    });
+    if let Err(e) = spawned {
+        sweeplark_core::log::error(&format!("agent could not start: {e}"));
+    }
 }
 
 /// Unload the chat model after it sat idle for the configured time.
