@@ -189,7 +189,7 @@ pub fn plan_tweaks(profile: Profile, profiles: &ProfileSet, states: &[TweakState
             s.available
                 && !s.applied
                 && s.risk != Risk::Expert
-                && (def.tweaks.iter().any(|id| *id == s.id) || (def.include_recommended && s.recommended))
+                && (def.tweaks.contains(&s.id) || (def.include_recommended && s.recommended))
         })
         .map(|s| PlannedTweak {
             id: s.id.clone(),
