@@ -9,6 +9,8 @@
 - **Open works after a crash:** a failed window build can no longer leave "Open" silently doing nothing.
 - **Portable copy:** a portable copy no longer takes over the start-with-Windows entry from the installed copy.
 - **Settings are not lost:** a settings file that cannot be read (for example, locked by another program) is kept as a copy instead of being overwritten with defaults. Saves use a unique temp file, so two writers cannot corrupt each other's write.
+- **Deeper cleaner:** new rules for icon and Store caches, old DISM and setup logs, Office file cache (asks first), Visual Studio, JetBrains and Unity caches (off by default, they rebuild slowly), Telegram and Skype caches, Chrome offline web app cache (asks first), and error-report leftovers.
+- **Optimizer:** faster shutdown for stuck services (asks first), and Windows Spotlight off on the lock screen (your own wallpaper is kept).
 - **Updates:** version comparison handles pre-release tags correctly (1.5.0 is newer than 1.5.0-beta.2), accepts an upper-case "V" tag, and downloads only the installer named for that version.
 
 ## Unreleased

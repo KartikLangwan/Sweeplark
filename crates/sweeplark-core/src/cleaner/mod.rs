@@ -116,6 +116,7 @@ const BUILTIN: &[(&str, &str)] = &[
     ("games.toml", include_str!("../../../../rules/cleaners/games.toml")),
     ("developer.toml", include_str!("../../../../rules/cleaners/developer.toml")),
     ("privacy.toml", include_str!("../../../../rules/cleaners/privacy.toml")),
+    ("deep.toml", include_str!("../../../../rules/cleaners/deep.toml")),
 ];
 
 #[derive(Debug, Clone, Default)]

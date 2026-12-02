@@ -388,3 +388,21 @@ recommended = true
 key = 'HKCU\SOFTWARE\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy'
 name = "HasAccepted"
 value = 0
+
+[[tweak]]
+id = "privacy.lock_screen_spotlight"
+name = "No Windows Spotlight on the lock screen"
+description = "Stops the changing pictures and tips on the lock screen. Your own wallpaper is kept."
+category = "privacy"
+risk = "safe"
+recommended = true
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "RotatingLockScreenEnabled"
+value = 0
+off = 1
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "RotatingLockScreenOverlayEnabled"
+value = 0
+off = 1

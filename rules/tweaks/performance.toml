@@ -223,3 +223,18 @@ note = "Only do this if you know why: it weakens Windows security."
 key = 'HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity'
 name = "Enabled"
 value = 0
+
+[[tweak]]
+id = "perf.service_kill_timeout"
+name = "Faster shutdown for stuck services"
+description = "Windows waits less for a service that will not stop when you shut down (default 5 s)."
+category = "performance"
+risk = "ask"
+note = "A service that is busy saving data may be stopped sooner, so its last changes can be lost."
+note_hi = "Jo service data save kar rahi ho, woh jaldi band ho sakti hai, aakhri changes chale jaayenge."
+restart = "reboot"
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control'
+name = "WaitToKillServiceTimeout"
+value = "2000"
+off = "5000"
