@@ -187,3 +187,148 @@ risk = "safe"
 [[cleaner.target]]
 path = "%LOCALAPPDATA%/Microsoft/Windows/Explorer"
 include = ["thumbcache_*.db.old", "thumbcache_*.db.bak"]
+
+# ---- Wider coverage ---------------------------------------------------------------------------
+# Specific rules are in the other files and are scanned first, so a file matched by both is only
+# counted (and removed) once.
+
+[[cleaner]]
+id = "apps.chromium_cache"
+name = "Cache of other Chromium and Electron apps"
+name_hi = "Dusre Chromium aur Electron apps ki cache"
+description = "Web, shader and GPU cache of desktop apps built on Chromium (Notion, Figma, Obsidian, Postman, WhatsApp and more). Their data and logins stay."
+description_hi = "Chromium par bane desktop apps (Notion, Figma, Obsidian, Postman, WhatsApp aadi) ki web, shader aur GPU cache. Unka data aur login safe rahenge."
+category = "apps"
+risk = "ask"
+default_enabled = false
+note = "Close those apps first: a running app locks some files and may slow down for a moment while it rebuilds its cache."
+note_hi = "Pehle un apps ko band karein: chalti app kuch files lock rakhti hai aur cache dobara banate waqt thodi dheemi ho sakti hai."
+[[cleaner.target]]
+path = "%APPDATA%/*/Cache/Cache_Data"
+[[cleaner.target]]
+path = "%APPDATA%/*/Code Cache"
+[[cleaner.target]]
+path = "%APPDATA%/*/GPUCache"
+[[cleaner.target]]
+path = "%APPDATA%/*/DawnCache"
+[[cleaner.target]]
+path = "%APPDATA%/*/GrShaderCache"
+[[cleaner.target]]
+path = "%APPDATA%/*/ShaderCache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/*/Cache/Cache_Data"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/*/Code Cache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/*/GPUCache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/*/DawnCache"
+
+[[cleaner]]
+id = "chrome.extra_cache"
+name = "Google Chrome extra caches"
+name_hi = "Google Chrome ki extra caches"
+description = "Dawn/graphics cache, media cache and crash reports. Logins and history stay."
+description_hi = "Dawn/graphics cache, media cache aur crash reports. Login aur history safe rahenge."
+category = "browser"
+risk = "safe"
+running = ["chrome.exe"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Google/Chrome/User Data/*/DawnCache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Google/Chrome/User Data/*/GraphiteDawnCache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Google/Chrome/User Data/*/Media Cache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Google/Chrome/User Data/Crashpad/reports"
+
+[[cleaner]]
+id = "edge.extra_cache"
+name = "Microsoft Edge extra caches"
+name_hi = "Microsoft Edge ki extra caches"
+description = "Dawn/graphics cache, media cache and crash reports. Logins and history stay."
+description_hi = "Dawn/graphics cache, media cache aur crash reports. Login aur history safe rahenge."
+category = "browser"
+risk = "safe"
+running = ["msedge.exe"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Microsoft/Edge/User Data/*/DawnCache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Microsoft/Edge/User Data/*/GraphiteDawnCache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Microsoft/Edge/User Data/*/Media Cache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Microsoft/Edge/User Data/Crashpad/reports"
+
+[[cleaner]]
+id = "firefox.extra_cache"
+name = "Firefox shader cache and crash reports"
+name_hi = "Firefox ki shader cache aur crash reports"
+description = "Shader cache and submitted crash reports. Logins, history and bookmarks stay."
+description_hi = "Shader cache aur bheji ja chuki crash reports. Login, history aur bookmarks safe rahenge."
+category = "browser"
+risk = "safe"
+running = ["firefox.exe"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Mozilla/Firefox/Profiles/*/shader-cache"
+[[cleaner.target]]
+path = "%APPDATA%/Mozilla/Firefox/Crash Reports/submitted"
+
+[[cleaner]]
+id = "windows.live_kernel_reports"
+name = "Windows kernel reports"
+name_hi = "Windows kernel reports"
+description = "Diagnostic dumps Windows keeps after driver or hardware hiccups. Only useful for troubleshooting."
+description_hi = "Driver ya hardware problem ke baad Windows ki rakhi diagnostic dumps. Sirf troubleshooting ke kaam ki."
+category = "logs"
+risk = "safe"
+needs_admin = true
+[[cleaner.target]]
+path = "%SystemRoot%/LiveKernelReports"
+include = ["**/*.dmp"]
+min_age_hours = 24
+remove_empty_dirs = true
+
+[[cleaner]]
+id = "windows.update_logs"
+name = "Windows Update logs (older than 7 days)"
+name_hi = "Windows Update logs (7 din se purane)"
+description = "Old trace logs of Windows Update."
+description_hi = "Windows Update ke purane trace logs."
+category = "logs"
+risk = "safe"
+needs_admin = true
+[[cleaner.target]]
+path = "%SystemRoot%/Logs/WindowsUpdate"
+include = ["**/*.etl"]
+min_age_hours = 168
+
+[[cleaner]]
+id = "windows.prefetch"
+name = "Prefetch files"
+name_hi = "Prefetch files"
+description = "Launch hints Windows keeps to open apps faster. It rebuilds them as you use apps."
+description_hi = "Apps jaldi kholne ke liye Windows ke rakhe hints. App use karte hi dobara ban jaate hain."
+category = "system"
+risk = "ask"
+default_enabled = false
+needs_admin = true
+note = "Apps and Windows start a little slower the first time after this, then speed up again."
+note_hi = "Iske baad apps aur Windows pehli baar thode dheere khulte hain, phir wapas tez ho jaate hain."
+[[cleaner.target]]
+path = "%SystemRoot%/Prefetch"
+include = ["*.pf"]
+min_age_hours = 24
+
+[[cleaner]]
+id = "dev.android_cache"
+name = "Android tools cache"
+name_hi = "Android tools ki cache"
+description = "Downloaded metadata and build caches of the Android tools. They download again when needed."
+description_hi = "Android tools ka downloaded metadata aur build cache. Zarurat padne par dobara download hote hain."
+category = "developer"
+risk = "ask"
+default_enabled = false
+running = ["studio64.exe", "adb.exe"]
+[[cleaner.target]]
+path = "%USERPROFILE%/.android/cache"

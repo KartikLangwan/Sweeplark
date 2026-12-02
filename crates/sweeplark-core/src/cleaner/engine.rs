@@ -392,6 +392,12 @@ fn wanted(def: &CleanerDef, opts: &ScanOptions) -> bool {
 
 /// Preview one cleaner.
 pub fn scan_cleaner(def: &CleanerDef, ctx: &ScanContext) -> CleanerPreview {
+    scan_cleaner_shared(def, ctx, &mut HashSet::new())
+}
+
+/// Like [`scan_cleaner`], but files already claimed through `seen` (by an earlier cleaner of
+/// the same scan) are skipped, so overlapping rules never count or delete a file twice.
+fn scan_cleaner_shared(def: &CleanerDef, ctx: &ScanContext, seen: &mut HashSet<PathBuf>) -> CleanerPreview {
     let mut preview = CleanerPreview {
         id: def.id.clone(),
         name: ctx.lang.pick_opt(&def.name, def.name_hi.as_deref()).to_string(),
@@ -415,10 +421,9 @@ pub fn scan_cleaner(def: &CleanerDef, ctx: &ScanContext) -> CleanerPreview {
         preview.status = PreviewStatus::NeedsAdmin;
         return preview;
     }
-    let mut seen = HashSet::new();
     for target in &def.targets {
         match target.kind {
-            TargetKind::Files => scan_files_target(target, def.inspect, ctx, &mut seen, &mut preview),
+            TargetKind::Files => scan_files_target(target, def.inspect, ctx, seen, &mut preview),
             TargetKind::RecycleBin => scan_recycle_target(target, ctx, &mut preview),
         }
     }
@@ -459,12 +464,14 @@ pub fn scan_with(rules: &RuleSet, ctx: &ScanContext, opts: &ScanOptions, progres
     let started = Instant::now();
     let defs: Vec<&CleanerDef> = rules.for_os(&ctx.os).filter(|d| wanted(d, opts)).collect();
     let n = defs.len() as u64;
+    // One set for the whole scan: specific rules come first in the rule files, generic ones later.
+    let mut seen = HashSet::new();
     let cleaners: Vec<CleanerPreview> = defs
         .into_iter()
         .enumerate()
         .map(|(i, d)| {
             progress(i as u64, n, ctx.lang.pick_opt(&d.name, d.name_hi.as_deref()));
-            scan_cleaner(d, ctx)
+            scan_cleaner_shared(d, ctx, &mut seen)
         })
         .collect();
     progress(n, n, "");
@@ -832,6 +839,54 @@ path = "ROOT/win/Temp"
 
     fn opts() -> ScanOptions {
         ScanOptions { max_risk: Risk::Expert, include_privacy: false, only: None, disabled: vec![], enabled: vec![] }
+    }
+
+    #[test]
+    fn overlapping_cleaners_count_each_file_once() {
+        let f = Fixture::new(
+            r#"
+[[cleaner]]
+id = "t.specific"
+name = "Specific app"
+description = "x"
+category = "apps"
+risk = "safe"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Discord/Cache/Cache_Data"
+
+[[cleaner]]
+id = "t.generic"
+name = "Any Chromium app"
+description = "x"
+category = "apps"
+risk = "ask"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/*/Cache/Cache_Data"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/*/GPUCache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/*/Code Cache"
+"#,
+        );
+        f.write("home/AppData/Discord/Cache/Cache_Data/f_1", 100);
+        f.write("home/AppData/Notion/Cache/Cache_Data/f_2", 200);
+        f.write("home/AppData/Notion/GPUCache/data_1", 30);
+        f.write("home/AppData/Notion/Code Cache/js/x", 4);
+        // Not Chromium cache folders: must never match.
+        f.write("home/AppData/Notion/Local Storage/leveldb/000003.log", 999);
+        f.write("home/AppData/Notion/Cache/other.txt", 999);
+        f.write("home/AppData/Notion/IndexedDB/db", 999);
+        let ctx = f.ctx();
+        let report = scan(&f.rules, &ctx, &opts());
+        assert_eq!(report.get("t.specific").unwrap().bytes, 100);
+        let generic = report.get("t.generic").unwrap();
+        // Discord's file was already claimed by the specific rule.
+        assert_eq!(generic.bytes, 234, "only Notion's cache, shader and code cache");
+        assert_eq!(generic.files, 3);
+        assert_eq!(report.total_bytes, 334, "total counts every file once");
+        // A single-cleaner scan (no earlier cleaner) still sees everything it matches.
+        let alone = scan_cleaner(f.rules.get("t.generic").unwrap(), &ctx);
+        assert_eq!(alone.bytes, 334);
     }
 
     #[test]

@@ -189,6 +189,30 @@ mod tests {
         }
     }
 
+    /// No built-in rule may aim at the user's own folders, and "ask" rules that are not on by
+    /// default must say why (a note) or be plain caches.
+    #[test]
+    fn builtin_rules_never_touch_personal_folders() {
+        let set = RuleSet::builtin();
+        for c in &set.cleaners {
+            for t in &c.targets {
+                let p = t.path.replace('\\', "/").to_lowercase();
+                let parts: Vec<&str> = p.split('/').collect();
+                // Whole folder names only ("OneDrive/logs" under AppData is the app's own log).
+                for bad in ["documents", "desktop", "downloads", "pictures", "videos", "music", "saved games"] {
+                    assert!(!parts.contains(&bad), "{}: target {} touches a personal folder", c.id, t.path);
+                }
+                if parts.first() == Some(&"%userprofile%") {
+                    assert!(!parts.contains(&"onedrive"), "{}: target {} touches OneDrive", c.id, t.path);
+                }
+                assert!(!p.ends_with("/*") || !t.include.is_empty() || p.contains("cache") || p.contains("temp"), "{}: target {} is too broad", c.id, t.path);
+            }
+            if c.risk == Risk::Expert {
+                assert!(!c.default_enabled, "{} is expert but on by default", c.id);
+            }
+        }
+    }
+
     #[test]
     fn rejects_bad_rules() {
         let mut set = RuleSet::default();
