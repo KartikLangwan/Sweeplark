@@ -1,0 +1,334 @@
+# Deeper cleaners: regenerable caches that the earlier rule files do not reach.
+# Only things Windows or the app rebuilds by itself. Anything that costs time to rebuild is
+# "ask" and off by default. Personal files, logins, saved games and settings are never listed.
+
+[[cleaner]]
+id = "windows.icon_cache"
+name = "Icon cache"
+name_hi = "Icon cache"
+description = "Saved icon thumbnails of files and apps. Windows rebuilds them as you browse."
+description_hi = "Files aur apps ke icon ke saved thumbnails. Windows browse karte waqt dobara bana leta hai."
+category = "system"
+risk = "safe"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Microsoft/Windows/Explorer"
+include = ["iconcache_*.db"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%"
+recursive = false
+include = ["IconCache.db"]
+
+[[cleaner]]
+id = "windows.store_cache"
+name = "Microsoft Store cache"
+name_hi = "Microsoft Store ki cache"
+description = "Cached Store pages and images. Installed apps are not affected."
+description_hi = "Store ki cached pages aur images. Installed apps par koi asar nahi."
+category = "system"
+risk = "safe"
+running = ["WinStore.App.exe"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Packages/Microsoft.WindowsStore_*/LocalCache"
+remove_empty_dirs = true
+
+[[cleaner]]
+id = "windows.dism_logs"
+name = "DISM and servicing logs (older than 30 days)"
+name_hi = "DISM aur servicing logs (30 din se purane)"
+description = "Old log files from Windows repair and update tools."
+description_hi = "Windows repair aur update tools ke purane log files."
+category = "logs"
+risk = "safe"
+needs_admin = true
+[[cleaner.target]]
+path = "%SystemRoot%/Logs/DISM"
+include = ["*.log"]
+min_age_hours = 720
+
+[[cleaner]]
+id = "windows.setup_logs"
+name = "Windows setup logs (older than 30 days)"
+name_hi = "Windows setup logs (30 din se purane)"
+description = "Old logs from installs and upgrades. Only needed for troubleshooting a failed upgrade."
+description_hi = "Install aur upgrades ke purane logs. Sirf failed upgrade debug karne ke liye kaam aate hain."
+category = "logs"
+risk = "safe"
+needs_admin = true
+[[cleaner.target]]
+path = "%SystemRoot%/Panther"
+include = ["*.log", "*.etl"]
+min_age_hours = 720
+
+[[cleaner]]
+id = "office.file_cache"
+name = "Microsoft Office file cache"
+name_hi = "Microsoft Office file cache"
+description = "Local copies of documents Office opened from the cloud. Documents in OneDrive stay safe."
+description_hi = "Office ne cloud se khole documents ki local copies. OneDrive wale documents safe rahenge."
+category = "apps"
+risk = "ask"
+default_enabled = false
+note = "Unsaved edits in an open Office file are lost. Close Office first."
+note_hi = "Khule Office file ke bina save kiye badlav chale jayenge. Pehle Office band karein."
+running = ["WINWORD.EXE", "EXCEL.EXE", "POWERPNT.EXE", "OUTLOOK.EXE"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Microsoft/Office/16.0/OfficeFileCache"
+remove_empty_dirs = true
+
+[[cleaner]]
+id = "vs.component_cache"
+name = "Visual Studio component cache"
+name_hi = "Visual Studio component cache"
+description = "Rebuilt on the next start of Visual Studio, which can take a few minutes."
+description_hi = "Visual Studio agli baar start hone par dobara banegi, kuch minute lag sakte hain."
+category = "developer"
+risk = "ask"
+default_enabled = false
+running = ["devenv.exe"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Microsoft/VisualStudio/*/ComponentModelCache"
+remove_empty_dirs = true
+
+[[cleaner]]
+id = "jetbrains.caches"
+name = "JetBrains IDE caches"
+name_hi = "JetBrains IDE caches"
+description = "Code indexes of IntelliJ, PyCharm, WebStorm and others. Projects and settings stay."
+description_hi = "IntelliJ, PyCharm, WebStorm jaise IDE ke code indexes. Projects aur settings safe rahenge."
+category = "developer"
+risk = "ask"
+default_enabled = false
+note = "The IDE re-indexes each project on the next open, which is slow once."
+note_hi = "IDE agli baar project kholne par dobara index karega, ek baar thoda time lagega."
+running = ["idea64.exe", "pycharm64.exe", "webstorm64.exe", "rider64.exe", "clion64.exe"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/JetBrains/*/caches"
+remove_empty_dirs = true
+
+[[cleaner]]
+id = "unity.shader_cache"
+name = "Unity shader and build cache"
+name_hi = "Unity shader aur build cache"
+description = "Regenerated when a Unity project is opened or built. Projects stay."
+description_hi = "Unity project kholne ya build karne par dobara banti hai. Projects safe rahenge."
+category = "developer"
+risk = "ask"
+default_enabled = false
+running = ["Unity.exe"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Unity/cache"
+remove_empty_dirs = true
+
+[[cleaner]]
+id = "telegram.cache"
+name = "Telegram Desktop cache"
+name_hi = "Telegram Desktop cache"
+description = "Downloaded media kept for quick viewing. Chats stay; media downloads again when opened."
+description_hi = "Quick dekhne ke liye download hua media. Chats safe; media kholne par dobara download hoga."
+category = "apps"
+risk = "safe"
+running = ["Telegram.exe"]
+[[cleaner.target]]
+path = "%APPDATA%/Telegram Desktop/tdata/user_data/cache"
+remove_empty_dirs = true
+
+[[cleaner]]
+id = "skype.cache"
+name = "Skype cache"
+name_hi = "Skype cache"
+description = "Cached media and web content. Messages stay."
+description_hi = "Cached media aur web content. Messages safe rahenge."
+category = "apps"
+risk = "safe"
+running = ["Skype.exe", "SkypeApp.exe"]
+[[cleaner.target]]
+path = "%APPDATA%/Microsoft/Skype for Desktop/Cache"
+remove_empty_dirs = true
+
+[[cleaner]]
+id = "chrome.service_worker_cache"
+name = "Chrome offline web app cache"
+name_hi = "Chrome offline web app cache"
+description = "Offline copies of web apps (PWAs). Their data comes back when you open them online."
+description_hi = "Web apps (PWA) ki offline copies. Online kholne par unka data wapas aa jayega."
+category = "browser"
+risk = "ask"
+default_enabled = false
+note = "Web apps that work offline may need to download again."
+note_hi = "Offline chalne wale web apps ko dobara download karna pad sakta hai."
+running = ["chrome.exe"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Google/Chrome/User Data/*/Service Worker/CacheStorage"
+remove_empty_dirs = true
+
+[[cleaner]]
+id = "windows.wer_temp_user"
+name = "Error report temp files"
+name_hi = "Error report temp files"
+description = "Half-written error reports left after a crash. Safe to remove."
+description_hi = "Crash ke baad adhoore reh gaye error report files. Hatana safe hai."
+category = "logs"
+risk = "safe"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/CrashDumps"
+include = ["*.tmp"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Microsoft/Windows/WER/Temp"
+remove_empty_dirs = true
+
+[[cleaner]]
+id = "windows.thumbnail_cache_old"
+name = "Old thumbnail database copies"
+name_hi = "Purane thumbnail database copies"
+description = "Leftover thumbnail databases from older Windows versions."
+description_hi = "Purane Windows versions ke bache hue thumbnail databases."
+category = "system"
+risk = "safe"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Microsoft/Windows/Explorer"
+include = ["thumbcache_*.db.old", "thumbcache_*.db.bak"]
+
+# ---- Wider coverage ---------------------------------------------------------------------------
+# Specific rules are in the other files and are scanned first, so a file matched by both is only
+# counted (and removed) once.
+
+[[cleaner]]
+id = "apps.chromium_cache"
+name = "Cache of other Chromium and Electron apps"
+name_hi = "Dusre Chromium aur Electron apps ki cache"
+description = "Web, shader and GPU cache of desktop apps built on Chromium (Notion, Figma, Obsidian, Postman, WhatsApp and more). Their data and logins stay."
+description_hi = "Chromium par bane desktop apps (Notion, Figma, Obsidian, Postman, WhatsApp aadi) ki web, shader aur GPU cache. Unka data aur login safe rahenge."
+category = "apps"
+risk = "ask"
+default_enabled = false
+note = "Close those apps first: a running app locks some files and may slow down for a moment while it rebuilds its cache."
+note_hi = "Pehle un apps ko band karein: chalti app kuch files lock rakhti hai aur cache dobara banate waqt thodi dheemi ho sakti hai."
+[[cleaner.target]]
+path = "%APPDATA%/*/Cache/Cache_Data"
+[[cleaner.target]]
+path = "%APPDATA%/*/Code Cache"
+[[cleaner.target]]
+path = "%APPDATA%/*/GPUCache"
+[[cleaner.target]]
+path = "%APPDATA%/*/DawnCache"
+[[cleaner.target]]
+path = "%APPDATA%/*/GrShaderCache"
+[[cleaner.target]]
+path = "%APPDATA%/*/ShaderCache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/*/Cache/Cache_Data"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/*/Code Cache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/*/GPUCache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/*/DawnCache"
+
+[[cleaner]]
+id = "chrome.extra_cache"
+name = "Google Chrome extra caches"
+name_hi = "Google Chrome ki extra caches"
+description = "Dawn/graphics cache, media cache and crash reports. Logins and history stay."
+description_hi = "Dawn/graphics cache, media cache aur crash reports. Login aur history safe rahenge."
+category = "browser"
+risk = "safe"
+running = ["chrome.exe"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Google/Chrome/User Data/*/DawnCache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Google/Chrome/User Data/*/GraphiteDawnCache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Google/Chrome/User Data/*/Media Cache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Google/Chrome/User Data/Crashpad/reports"
+
+[[cleaner]]
+id = "edge.extra_cache"
+name = "Microsoft Edge extra caches"
+name_hi = "Microsoft Edge ki extra caches"
+description = "Dawn/graphics cache, media cache and crash reports. Logins and history stay."
+description_hi = "Dawn/graphics cache, media cache aur crash reports. Login aur history safe rahenge."
+category = "browser"
+risk = "safe"
+running = ["msedge.exe"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Microsoft/Edge/User Data/*/DawnCache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Microsoft/Edge/User Data/*/GraphiteDawnCache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Microsoft/Edge/User Data/*/Media Cache"
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Microsoft/Edge/User Data/Crashpad/reports"
+
+[[cleaner]]
+id = "firefox.extra_cache"
+name = "Firefox shader cache and crash reports"
+name_hi = "Firefox ki shader cache aur crash reports"
+description = "Shader cache and submitted crash reports. Logins, history and bookmarks stay."
+description_hi = "Shader cache aur bheji ja chuki crash reports. Login, history aur bookmarks safe rahenge."
+category = "browser"
+risk = "safe"
+running = ["firefox.exe"]
+[[cleaner.target]]
+path = "%LOCALAPPDATA%/Mozilla/Firefox/Profiles/*/shader-cache"
+[[cleaner.target]]
+path = "%APPDATA%/Mozilla/Firefox/Crash Reports/submitted"
+
+[[cleaner]]
+id = "windows.live_kernel_reports"
+name = "Windows kernel reports"
+name_hi = "Windows kernel reports"
+description = "Diagnostic dumps Windows keeps after driver or hardware hiccups. Only useful for troubleshooting."
+description_hi = "Driver ya hardware problem ke baad Windows ki rakhi diagnostic dumps. Sirf troubleshooting ke kaam ki."
+category = "logs"
+risk = "safe"
+needs_admin = true
+[[cleaner.target]]
+path = "%SystemRoot%/LiveKernelReports"
+include = ["**/*.dmp"]
+min_age_hours = 24
+remove_empty_dirs = true
+
+[[cleaner]]
+id = "windows.update_logs"
+name = "Windows Update logs (older than 7 days)"
+name_hi = "Windows Update logs (7 din se purane)"
+description = "Old trace logs of Windows Update."
+description_hi = "Windows Update ke purane trace logs."
+category = "logs"
+risk = "safe"
+needs_admin = true
+[[cleaner.target]]
+path = "%SystemRoot%/Logs/WindowsUpdate"
+include = ["**/*.etl"]
+min_age_hours = 168
+
+[[cleaner]]
+id = "windows.prefetch"
+name = "Prefetch files"
+name_hi = "Prefetch files"
+description = "Launch hints Windows keeps to open apps faster. It rebuilds them as you use apps."
+description_hi = "Apps jaldi kholne ke liye Windows ke rakhe hints. App use karte hi dobara ban jaate hain."
+category = "system"
+risk = "ask"
+default_enabled = false
+needs_admin = true
+note = "Apps and Windows start a little slower the first time after this, then speed up again."
+note_hi = "Iske baad apps aur Windows pehli baar thode dheere khulte hain, phir wapas tez ho jaate hain."
+[[cleaner.target]]
+path = "%SystemRoot%/Prefetch"
+include = ["*.pf"]
+min_age_hours = 24
+
+[[cleaner]]
+id = "dev.android_cache"
+name = "Android tools cache"
+name_hi = "Android tools ki cache"
+description = "Downloaded metadata and build caches of the Android tools. They download again when needed."
+description_hi = "Android tools ka downloaded metadata aur build cache. Zarurat padne par dobara download hote hain."
+category = "developer"
+risk = "ask"
+default_enabled = false
+running = ["studio64.exe", "adb.exe"]
+[[cleaner.target]]
+path = "%USERPROFILE%/.android/cache"

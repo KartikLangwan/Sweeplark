@@ -1,6 +1,31 @@
 # Changelog
 
-## Unreleased
+## 1.4.2
+
+**Max Optimize, customizable auto-clean, deeper cleaning, and a quiet sign-in start.**
+
+New
+- **Max Optimize (Home):** One-Click now does real optimizing, not only cleaning. Pick a profile (**Balanced**, **Max performance**, **Gaming**, **Battery**), review one list of cleaning, Windows tweaks, startup apps and RAM, untick anything you do not want, and press Optimize. One restore point is made first, every change is recorded, the result shows each item (with the real error if one fails) and any restart needed, and **Undo all of this** reverts the tweaks and startup changes in one click. Items above your trust level are shown but never run.
+- **Customizable auto-clean (Auto):** junk cleaning has its own schedule: every few hours (1 hour to 30 days), every day at a time, or on the weekdays you choose. Presets: Light, Balanced, Deep (hourly). Conditions: only when the PC is idle, not on battery, not during a fullscreen app, catch up after the PC was off, and also when the system drive is nearly full. Limits: most to clean per run, only files older than N hours, and **preview only** (looks and tells you, deletes nothing). The last clean is remembered across restarts. "Ask first" cleaners (Office cache, IDE caches, Chrome offline cache, ...) can run unattended only if you tick them one by one, each with its warning.
+- **Deep clean (Clean):** "Safe only" and "Deep" quick selections. Deep ticks everything found except browsing data; risky items still need your confirmation. Cleaners that overlap now count and remove each file once.
+- **More junk found:** icon and Microsoft Store caches, old DISM, setup and Windows Update logs, kernel reports, Prefetch (asks first), Office file cache, Visual Studio / JetBrains / Unity / Android caches, Telegram and Skype caches, Chrome / Edge / Firefox extra caches, and the cache of other Chromium and Electron apps (Notion, Figma, Obsidian, Postman, ...). Anything slow to rebuild is off by default.
+- **Optimizer:** faster shutdown for stuck services (asks first), Windows Spotlight off on the lock screen.
+
+Fixed
+- **Sign-in start stays quiet:** at sign-in the app stays in the tray. If the tray icon is not ready yet it retries for two minutes instead of opening the window. A sign-in start while the app already runs no longer opens it, and a failed window build can no longer leave "Open" doing nothing. The window is shrunk to fit scaled screens and never starts maximized or fullscreen. A portable copy no longer takes over start-with-Windows from the installed copy.
+- **Settings are not lost:** an unreadable settings file is kept as a copy instead of being overwritten with defaults, saves use a unique temp file, and a panic elsewhere no longer makes the app run with default settings.
+- **Safer AI actions and Optimizer:** the assistant's Clean action only runs cleaners a fresh scan offers, within your trust level, never browsing data; switching a tweak on respects the trust level; "Show in Explorer" refuses network paths.
+- **Updates:** correct version order (1.5.0 is newer than 1.5.0-beta.2, upper-case V tags work), only the installer named for that version is downloaded, and only from GitHub.
+- **Health:** a disk that reports "Warning" is shown as a warning, not critical; a firewall profile set to "not configured" is no longer reported as off.
+- **Background jobs keep running:** a failure in one agent or Game mode tick no longer stops reports, alerts or the RAM guard for the rest of the session.
+- **Command line:** `--json` never asks questions or prints prose; `clean` and `optimize` need `--yes` there and print valid JSON even when there is nothing to do.
+- **Daily/weekly slots** are no longer skipped on the day clocks move forward.
+- CI now fails if a `--background` start opens a window.
+
+Changed
+- Junk cleaning in Auto now follows its own schedule instead of the RAM-check interval (default: every 6 hours, only when idle). The RAM/CPU check keeps its interval.
+
+Also in this release (shipped after 1.4.1)
 
 **More Auto, accurate security status.**
 - **Auto, more:** it can also calm background apps that keep the GPU busy (own limit), and empty Windows' standby memory when freeing RAM (administrator only). Everything is off until you choose it, and each action is recorded in Messages and History.

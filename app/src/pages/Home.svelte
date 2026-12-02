@@ -7,7 +7,7 @@
   import { api } from "../lib/api";
   import { bytes, pct, uptime } from "../lib/format";
   import { go, toast, ui, t } from "../lib/state.svelte";
-  import type { Health, Message } from "../lib/types";
+  import type { Health, Message, OptimizeChoice, OptimizeProfile } from "../lib/types";
   import { jobs, results, runJob } from "../lib/jobs.svelte";
   import { tipAt } from "../lib/tips";
 
@@ -57,26 +57,89 @@
   });
   const mood = $derived(score >= 85 ? t("Looking great", "Bahut badhiya") : score >= 65 ? t("Doing okay, needs a little care", "Theek hai, thoda dhyan chahiye") : t("Needs attention", "Dhyan chahiye"));
 
-  async function optimize() {
+  // What "Max Optimize" does is chosen by profile; every item can still be unticked on the plan screen.
+  const PROFILES: { id: OptimizeProfile; en: string; hi: string; descEn: string; descHi: string }[] = [
+    { id: "balanced", en: "Balanced", hi: "Balanced", descEn: "Safe cleaning plus every recommended tweak.", descHi: "Safe safai aur saare recommended tweaks." },
+    { id: "max_performance", en: "Max performance", hi: "Max performance", descEn: "Adds faster shutdown, lighter effects, background apps off, high-performance power plan on desktops.", descHi: "Tez shutdown, halke effects, background apps band, desktop par high-performance power plan." },
+    { id: "gaming", en: "Gaming", hi: "Gaming", descEn: "Steadier frame timing, network and mouse tweaks, background apps calmed.", descHi: "Steady frame timing, network aur mouse tweaks, background apps shaant." },
+    { id: "battery", en: "Battery", hi: "Battery", descEn: "Longer battery: fewer background apps and lighter effects.", descHi: "Zyada battery: kam background apps aur halke effects." },
+  ];
+  let profile = $state<OptimizeProfile>("balanced");
+  let selClean = $state(true);
+  let selRam = $state(true);
+  let selTweaks = $state<Record<string, boolean>>({});
+  let selStartup = $state<Record<string, boolean>>({});
+  let undoing = $state(false);
+  let restartHint = $state<"" | "explorer" | "signout" | "reboot">("");
+
+  // A new plan starts with everything the app recommends ticked; blocked items stay off.
+  $effect(() => {
+    const p = results.plan;
+    if (!p) return;
+    selClean = p.auto_fix_ids.length > 0;
+    selRam = true;
+    selTweaks = Object.fromEntries(p.tweaks.map((x) => [x.id, !x.blocked]));
+    selStartup = Object.fromEntries(p.startup_actions.map((x) => [x.id, true]));
+  });
+  const chosen = $derived.by(() => {
+    const p = plan;
+    if (!p) return { tweaks: 0, startup: 0 };
+    return { tweaks: p.tweaks.filter((x) => selTweaks[x.id] && !x.blocked).length, startup: p.startup_actions.filter((x) => selStartup[x.id]).length };
+  });
+  const RANK = { "": 0, explorer: 1, signout: 2, reboot: 3 } as const;
+
+  async function optimize(p: OptimizeProfile = profile) {
+    profile = p;
     results.homePhase = "scanning";
     results.optimized = null;
-    const p = await runJob("optimize", t("One-Click check", "One-Click jaanch"), "home", () => api.optimizePlan());
-    if (!p) { results.homePhase = "idle"; return; }
-    results.plan = p;
-    health = p.health;
+    const r = await runJob("optimize", t("One-Click check", "One-Click jaanch"), "home", () => api.optimizePlan(p));
+    if (!r) { results.homePhase = "idle"; return; }
+    results.plan = r;
+    health = r.health;
     results.homePhase = "planned";
   }
 
   async function fix() {
+    const p = plan;
+    if (!p) return;
+    const choice: OptimizeChoice = {
+      clean: selClean && p.auto_fix_ids.length > 0,
+      tweak_ids: p.tweaks.filter((x) => selTweaks[x.id] && !x.blocked).map((x) => x.id),
+      startup_ids: p.startup_actions.filter((x) => selStartup[x.id]).map((x) => x.id),
+      trim_ram: selRam,
+    };
     results.homePhase = "fixing";
-    const r = await runJob("optimize", t("Cleaning safe items", "Safe safai ho rahi hai"), "home", () => api.optimizeApply());
+    const r = await runJob("optimize", t("Optimizing", "Optimize ho raha hai"), "home", () => api.optimizeApply(choice));
     if (!r) { results.homePhase = "planned"; return; }
+    // Which restart the applied tweaks need, so the result screen can say so.
+    let need: keyof typeof RANK = "";
+    for (const st of r.steps) {
+      const tw = p.tweaks.find((x) => x.id === st.id);
+      if (st.ok && tw?.restart && RANK[tw.restart] > RANK[need]) need = tw.restart;
+    }
+    restartHint = need;
     results.optimized = r;
     results.plan = null; // cleaned: its junk numbers no longer apply
     results.homePhase = "done";
-    toast(t(`Freed ${bytes(r.clean.freed_bytes)}`, `${bytes(r.clean.freed_bytes)} jagah khaali hui`));
+    const failed = r.steps.filter((x) => !x.ok).length;
+    toast(failed ? t(`Done, ${failed} item(s) could not be changed`, `Ho gaya, ${failed} item badle nahi ja sake`) : t(`Done! Freed ${bytes(r.clean.freed_bytes)}`, `Ho gaya! ${bytes(r.clean.freed_bytes)} khaali`), failed ? "warn" : "good");
     api.health(false).then((h) => (health = { ...h, security: health?.security ?? null, battery: health?.battery ?? null }));
   }
+
+  async function undoAll() {
+    const r = results.optimized;
+    if (!r || r.undoable_ids.length === 0) return;
+    undoing = true;
+    try {
+      const u = await api.optimizeUndo(r.undoable_ids);
+      results.optimized = { ...r, undoable_ids: [] };
+      toast(u.errors.length ? t(`Undid ${u.undone}, ${u.errors.length} failed: ${u.errors[0]}`, `${u.undone} wapas hue, ${u.errors.length} fail: ${u.errors[0]}`) : t(`Undid ${u.undone} changes`, `${u.undone} badlav wapas hue`), u.errors.length ? "warn" : "good");
+    } catch (e) { toast(String(e), "warn"); }
+    finally { undoing = false; }
+  }
+  const stepsOk = $derived((report?.steps ?? []).filter((x) => x.ok && x.kind !== "memory"));
+  const stepsFailed = $derived((report?.steps ?? []).filter((x) => !x.ok));
+  const ramFreed = $derived(Number((report?.steps ?? []).find((x) => x.kind === "memory" && x.ok)?.detail ?? 0) || 0);
 </script>
 
 <div class="page">
@@ -102,34 +165,49 @@
     {#if phase === "idle"}
       <h2>{health ? mood : t("One moment…", "Ek pal…")}</h2>
       <p class="muted">{t("One click checks junk, startup, storage, health and security. You see the results first; only safe items are fixed.", "Ek click mein junk, startup, storage, sehat aur security sab check hoga. Pehle result dikhega, phir sirf safe cheezein theek hongi.")}</p>
-      <div class="row"><button class="btn primary big" onclick={optimize}><Icon name="sparkle" />One-Click Optimize</button></div>
+      <div class="chips" role="group" aria-label={t("Optimize profile", "Optimize profile")}>
+        {#each PROFILES as p}<button class="chip" class:active={profile === p.id} aria-pressed={profile === p.id} onclick={() => (profile = p.id)}>{t(p.en, p.hi)}</button>{/each}
+      </div>
+      <p class="muted small">{t(PROFILES.find((x) => x.id === profile)!.descEn, PROFILES.find((x) => x.id === profile)!.descHi)}</p>
+      <div class="row"><button class="btn primary big" onclick={() => optimize()}><Icon name="sparkle" />{t("Max Optimize", "Max Optimize")}</button></div>
     {:else if phase === "scanning"}
       <h2>{t("Scanning…", "Scan ho raha hai…")}</h2>
       <p class="muted">{t("Checking temp files, browser caches, startup apps, RAM, disks and security. Nothing is being changed.", "Temp files, browser cache, startup apps, RAM, disk aur security dekh raha hoon. Kuch bhi badla nahi ja raha.")}</p>
       <div class="row"><div class="spin"></div><span class="muted">{t("Just a moment…", "Thoda sa intezaar…")}{#if jobs.optimize?.text} · {jobs.optimize.text}{/if}</span></div>
       <p class="tip small"><Icon name="sparkle" size={13} />{tipAt(tipN, ui.settings?.language === "hinglish")}</p>
     {:else if phase === "planned" && plan}
-      <h2>{t(`${bytes(plan.auto_fix_bytes)} ready to clean safely`, `${bytes(plan.auto_fix_bytes)} safe safai taiyaar`)}</h2>
+      <h2>{t(`Ready: ${bytes(plan.auto_fix_bytes)} junk, ${chosen.tweaks} tweaks, ${chosen.startup} startup apps`, `Taiyaar: ${bytes(plan.auto_fix_bytes)} kachra, ${chosen.tweaks} tweaks, ${chosen.startup} startup apps`)}</h2>
       <p class="muted">
-        {t(`Only caches and temp files from ${plan.auto_fix_ids.length} cleaners. Documents and photos are never touched.`, `${plan.auto_fix_ids.length} cleaners mein sirf cache aur temp files. Documents ya photos jaisi files nahi chhui jayengi.`)}
-        {#if plan.startup_suggestions.length}{t(`You decide about ${plan.startup_suggestions.length} startup apps.`, `${plan.startup_suggestions.length} startup apps ka faisla aap karenge.`)}{/if}
+        {t("Nothing has changed yet. Review the list, untick anything you do not want, then press Optimize. Documents and photos are never touched, and the tweaks and startup changes can be undone with one click.", "Abhi kuch nahi badla. List dekhein, jo nahi chahiye uska tick hatayein, phir Optimize dabayein. Documents ya photos nahi chhui jayengi, aur tweaks aur startup badlav ek click mein wapas ho sakte hain.")}
       </p>
+      <div class="chips" role="group" aria-label={t("Optimize profile", "Optimize profile")}>
+        {#each PROFILES as p}<button class="chip" class:active={plan.profile === p.id} aria-pressed={plan.profile === p.id} onclick={() => optimize(p.id)}>{t(p.en, p.hi)}</button>{/each}
+      </div>
       <div class="row">
-        <button class="btn primary big" onclick={fix} disabled={!plan.auto_fix_ids.length}><Icon name="check" />{t("Fix safe items", "Safe cheezein theek karo")}</button>
-        <button class="btn" onclick={() => (showPlan = true)}>{t("What will change?", "Kya-kya hoga?")}</button>
+        <button class="btn primary big" onclick={fix} disabled={!selClean && chosen.tweaks === 0 && chosen.startup === 0 && !selRam}><Icon name="check" />{t("Optimize now", "Abhi optimize karo")}</button>
+        <button class="btn" onclick={() => (showPlan = true)}>{t("Review and choose", "Dekhein aur chunein")}</button>
       </div>
     {:else if phase === "fixing"}
-      <h2>{t("Cleaning…", "Safai ho rahi hai…")}</h2>
-      <div class="row"><div class="spin"></div><span class="muted">{t("Every change is being recorded.", "Har badlav hisaab mein likha ja raha hai.")}</span></div>
+      <h2>{t("Optimizing…", "Optimize ho raha hai…")}</h2>
+      <div class="row"><div class="spin"></div><span class="muted">{t("Every change is being recorded, so it can be undone.", "Har badlav hisaab mein likha ja raha hai, taaki wapas ho sake.")}</span></div>
     {:else if phase === "done" && report}
       <h2>{t(`Done! ${bytes(report.clean.freed_bytes)} freed`, `Ho gaya! ${bytes(report.clean.freed_bytes)} khaali`)}</h2>
       <p class="muted">
-        {t(`Removed ${report.clean.deleted_files.toLocaleString()} junk files.`, `${report.clean.deleted_files.toLocaleString()} bekaar files hatayi.`)}
+        {t(`${report.clean.deleted_files.toLocaleString()} junk files removed · ${stepsOk.filter((x) => x.kind === "tweak").length} tweaks applied · ${stepsOk.filter((x) => x.kind === "startup").length} startup apps switched off${ramFreed > 0 ? ` · ${bytes(ramFreed)} RAM freed` : ""}.`, `${report.clean.deleted_files.toLocaleString()} bekaar files hatayi · ${stepsOk.filter((x) => x.kind === "tweak").length} tweaks lage · ${stepsOk.filter((x) => x.kind === "startup").length} startup apps band${ramFreed > 0 ? ` · ${bytes(ramFreed)} RAM khaali` : ""}.`)}
         {#if report.system_free_before != null && report.system_free_after != null}
-          {t("System drive free:", "System drive khaali:")} {bytes(report.system_free_before)} → <strong>{bytes(report.system_free_after)}</strong>
+          {t("System drive free:", "System drive khaali:")} {bytes(report.system_free_before)} → <strong>{bytes(report.system_free_after)}</strong>.
         {/if}
       </p>
+      {#if restartHint}<p class="small restart"><Icon name="restart" size={14} />{restartHint === "reboot" ? t("Restart the PC for all changes to take effect.", "Saare badlav lagne ke liye PC restart karein.") : restartHint === "signout" ? t("Sign out and back in for all changes to take effect.", "Saare badlav lagne ke liye sign out karke wapas aayein.") : t("Explorer restarts to apply some changes.", "Kuch badlav ke liye Explorer restart hoga.")}</p>{/if}
+      {#if report.restore_point && report.restore_point !== "restore_point_ok"}<p class="small warn">{t("Restore point not created:", "Restore point nahi bana:")} {report.restore_point}</p>{/if}
+      {#if stepsFailed.length}
+        <div class="failed" role="alert">
+          <strong>{t(`${stepsFailed.length} could not be changed`, `${stepsFailed.length} badle nahi ja sake`)}</strong>
+          {#each stepsFailed as f}<span class="small selectable">{f.name}: {f.detail === "above_trust_level" ? t("above your trust level", "aapke trust level se upar") : f.detail}</span>{/each}
+        </div>
+      {/if}
       <div class="row">
+        {#if report.undoable_ids.length}<button class="btn" onclick={undoAll} disabled={undoing}>{#if undoing}<div class="spin"></div>{:else}<Icon name="history" />{/if}{t("Undo all of this", "Yeh sab wapas karein")}</button>{/if}
         <button class="btn" onclick={() => go("history")}><Icon name="history" />{t("View history", "Report dekhein")}</button>
         <button class="btn ghost" onclick={() => (results.homePhase = "idle")}>{t("OK", "Theek hai")}</button>
       </div>
@@ -206,18 +284,40 @@
   </div>
 </section>
 
-<Modal bind:open={showPlan} title={t("What One-Click will do", "One-Click kya karega")} wide>
+<Modal bind:open={showPlan} title={t("What Max Optimize will do", "Max Optimize kya karega")} wide>
   {#if plan}
-    <p class="muted" style="margin-bottom:12px">{t("Only safe cleaners run. Everything else is left for you to decide.", "Sirf safe cleaners chalenge. Baaki sab aapke faisle ke liye chhoda jayega.")}</p>
-    <div class="list">
-      {#each plan.scan.cleaners.filter((c) => plan!.auto_fix_ids.includes(c.id)) as c}
-        <div class="item"><Icon name="check" size={16} /><span>{c.name}</span><span class="spacer"></span>
-          {#if c.flagged.length}<span class="chip ask">{t(`${c.flagged.length} files kept`, `${c.flagged.length} files chhodi jayengi`)}</span>{/if}
-          <strong class="num">{bytes(c.bytes - c.flagged_bytes)}</strong></div>
+    <p class="muted" style="margin-bottom:12px">{t("Tick what you want. Items above your trust level are shown but cannot run (change the trust level in Settings).", "Jo chahiye woh tick karein. Trust level se upar wali cheezein dikhti hain par chalti nahi (Settings mein trust level badlein).")}</p>
+
+    <h4 class="grp">{t("Clean junk", "Kachra saaf")}</h4>
+    <label class="item pickrow"><input type="checkbox" bind:checked={selClean} disabled={!plan.auto_fix_ids.length} /><span><strong>{t(`Safe cleaners (${plan.auto_fix_ids.length})`, `Safe cleaners (${plan.auto_fix_ids.length})`)}</strong><span class="muted small">{t("Caches and temp files. Files that look like yours are kept.", "Cache aur temp files. Aapki apni jaisi files bachi rehti hain.")}</span></span><span class="spacer"></span><strong class="num">{bytes(plan.auto_fix_bytes)}</strong></label>
+    {#each plan.scan.cleaners.filter((c) => plan!.auto_fix_ids.includes(c.id)) as c}
+      <div class="item sub"><Icon name="check" size={14} /><span>{c.name}</span><span class="spacer"></span>
+        {#if c.flagged.length}<span class="chip ask">{t(`${c.flagged.length} files kept`, `${c.flagged.length} files chhodi jayengi`)}</span>{/if}
+        <span class="num">{bytes(c.bytes - c.flagged_bytes)}</span></div>
+    {/each}
+
+    {#if plan.tweaks.length}
+      <h4 class="grp">{t(`Windows tweaks (${plan.tweaks.length})`, `Windows tweaks (${plan.tweaks.length})`)}</h4>
+      {#each plan.tweaks as x}
+        <label class="item pickrow" class:blocked={!!x.blocked}><input type="checkbox" bind:checked={selTweaks[x.id]} disabled={!!x.blocked} />
+          <span><strong>{x.name}</strong><span class="muted small">{x.description}</span>
+            {#if x.note}<span class="small warn">{x.note}</span>{/if}
+            {#if x.blocked}<span class="small warn">{t("Above your trust level.", "Aapke trust level se upar.")}</span>{/if}</span>
+          <span class="spacer"></span><span class="chip" class:ask={x.risk === "ask"}>{x.risk === "safe" ? t("Safe", "Safe") : t("Check first", "Pehle dekhein")}</span></label>
       {/each}
-    </div>
+    {/if}
+
+    {#if plan.startup_actions.length}
+      <h4 class="grp">{t(`Startup apps to switch off (${plan.startup_actions.length})`, `Startup apps band karne ke liye (${plan.startup_actions.length})`)}</h4>
+      {#each plan.startup_actions as x}
+        <label class="item pickrow"><input type="checkbox" bind:checked={selStartup[x.id]} /><span><strong>{x.name}</strong>{#if x.note}<span class="muted small">{x.note}</span>{/if}</span></label>
+      {/each}
+    {/if}
+
+    <h4 class="grp">{t("Memory", "Memory")}</h4>
+    <label class="item pickrow"><input type="checkbox" bind:checked={selRam} /><span><strong>{t("Free RAM from background apps", "Background apps se RAM khaali")}</strong><span class="muted small">{t("Apps give back memory they are not using. The app you use is left alone.", "Apps wo memory lautati hain jo kaam nahi aa rahi. Jo app aap use kar rahe hain use nahi chhuta.")}</span></span></label>
   {/if}
-  {#snippet footer()}<button class="btn primary" onclick={() => { showPlan = false; fix(); }}>{t("Fix now", "Theek karo")}</button>{/snippet}
+  {#snippet footer()}<button class="btn primary" onclick={() => { showPlan = false; fix(); }}>{t("Optimize now", "Abhi optimize karo")}</button>{/snippet}
 </Modal>
 </div>
 
@@ -252,6 +352,17 @@
     .actions { grid-template-columns: repeat(2, 1fr); }
     .two { grid-template-columns: 1fr; }
   }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip.ask { background: var(--amber-soft, var(--surface-2)); color: var(--amber-text); }
+  button.chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); cursor: pointer; font: inherit; color: inherit; }
+  button.chip.active { border-color: var(--teal); background: var(--teal-soft); color: var(--teal-text); }
+  .restart { display: flex; gap: 6px; align-items: center; color: var(--teal-text); }
+  .failed { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border-left: 3px solid var(--amber-text); }
+  .grp { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--slate); }
+  .pickrow { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+  .pickrow > span:not(.spacer):not(.chip) { display: flex; flex-direction: column; gap: 2px; }
+  .pickrow.blocked { opacity: .55; cursor: not-allowed; }
+  .item.sub { padding-left: 34px; font-size: 13px; color: var(--ink-2); }
   .auto-strip { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 16px; margin-bottom: 14px; text-align: left; cursor: pointer; color: inherit; font: inherit; }
   .auto-strip .grow { flex: 1; display: flex; flex-direction: column; gap: 1px; }
   .auto-strip:hover { background: var(--surface-3); }

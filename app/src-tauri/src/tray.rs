@@ -3,7 +3,7 @@
 //! an idle Sweeplark costs no CPU.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sweeplark_core::Lang;
 use sysinfo::Disks;
@@ -134,4 +134,26 @@ fn update_tooltip(app: &AppHandle) {
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_tooltip(Some(text));
     }
+}
+
+/// At sign-in the notification area may not be ready, so the tray can fail once. Keep the
+/// window hidden and retry for two minutes.
+pub fn build_with_retry(app: AppHandle) {
+    let _ = std::thread::Builder::new().name("sweeplark-tray-retry".into()).spawn(move || {
+        for _ in 0..24 {
+            std::thread::sleep(Duration::from_secs(5));
+            if app.tray_by_id("main").is_some() {
+                return;
+            }
+            let h = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Err(e) = build(&h) {
+                    sweeplark_core::log::warn(&format!("tray retry failed: {e}"));
+                }
+            });
+        }
+        if app.tray_by_id("main").is_none() {
+            show_main(&app, None);
+        }
+    });
 }

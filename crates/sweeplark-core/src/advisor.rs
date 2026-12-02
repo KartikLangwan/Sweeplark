@@ -314,20 +314,33 @@ pub fn analyze(
         }
     }
 
-    // Disk hardware health
+    // Disk hardware health: "Warning" is an early sign, "Unhealthy" means it is failing.
     for d in &health.physical_disks {
         if d.health == "Warning" || d.health == "Unhealthy" {
             let name = &d.name;
+            let failing = d.health == "Unhealthy";
             out.push(finding(
                 "disk.health",
-                Critical,
+                if failing { Critical } else { Warning },
                 &[Hardware, Storage],
-                tr!(lang, "Disk '{name}' shows signs of failing", "Disk '{name}' kharab hone ke sanket de rahi hai"),
-                tr!(
-                    lang,
-                    "Windows reports this disk as unhealthy. Back up important files now.",
-                    "Windows ke hisaab se is disk ki sehat theek nahi hai. Zaruri files ka backup abhi le lein."
-                ),
+                if failing {
+                    tr!(lang, "Disk '{name}' shows signs of failing", "Disk '{name}' kharab hone ke sanket de rahi hai")
+                } else {
+                    tr!(lang, "Disk '{name}' reports a warning", "Disk '{name}' ek warning de rahi hai")
+                },
+                if failing {
+                    tr!(
+                        lang,
+                        "Windows reports this disk as unhealthy. Back up important files now.",
+                        "Windows ke hisaab se is disk ki sehat theek nahi hai. Zaruri files ka backup abhi le lein."
+                    )
+                } else {
+                    tr!(
+                        lang,
+                        "Windows reports a warning for this disk. It may be an early sign of a problem: back up important files soon.",
+                        "Windows is disk ke liye warning de raha hai. Yeh problem ka shuruaati sanket ho sakta hai: zaruri files ka backup jaldi le lein."
+                    )
+                },
                 Some(SuggestedAction::Backup),
             ));
         }
@@ -466,6 +479,10 @@ mod tests {
     use crate::health::{AppUsage, DiskInfo};
     use crate::platform::system::SecurityStatus;
 
+    fn health_fixture() -> HealthSnapshot {
+        health()
+    }
+
     fn health() -> HealthSnapshot {
         HealthSnapshot {
             taken_at: chrono::Utc::now(),
@@ -558,5 +575,19 @@ mod tests {
         }
         let ids: Vec<_> = analyze(&h, None, None, Lang::En).into_iter().map(|f| f.id).collect();
         assert!(!ids.contains(&"security.defender_off".to_string()));
+    }
+
+    #[test]
+    fn disk_warning_is_a_warning_and_unhealthy_is_critical() {
+        use crate::platform::system::PhysicalDiskHealth;
+        let disk = |health: &str| PhysicalDiskHealth { name: "Disk 0".into(), media: "SSD".into(), health: health.into(), size_bytes: 1 << 40 };
+        let sev = |health: &str| {
+            let mut h = health_fixture();
+            h.physical_disks = vec![disk(health)];
+            analyze(&h, None, None, crate::Lang::En).into_iter().find(|f| f.id == "disk.health").map(|f| f.severity)
+        };
+        assert_eq!(sev("Warning"), Some(Severity::Warning));
+        assert_eq!(sev("Unhealthy"), Some(Severity::Critical));
+        assert_eq!(sev("Healthy"), None);
     }
 }

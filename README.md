@@ -9,7 +9,7 @@
 
 <p align="center">
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0FB5AE">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.4.1-0B1B33">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.4.2-0B1B33">
   <img alt="Offline" src="https://img.shields.io/badge/AI-100%25%20offline-7DE8C8">
   <img alt="License" src="https://img.shields.io/badge/license-GPL--3.0-5B6B80">
 </p>

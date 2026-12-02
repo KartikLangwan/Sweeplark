@@ -142,14 +142,20 @@ fn check(app: &AppHandle) {
 }
 
 pub fn start(app: AppHandle) {
-    std::thread::Builder::new()
-        .name("sweeplark-game".into())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_secs(15));
+    let spawned = std::thread::Builder::new().name("sweeplark-game".into()).spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(15));
+            // One failed check must not end Game mode and the RAM guard for the session.
+            let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 check(&app);
                 ram_guard(&app);
+            }));
+            if ok.is_err() {
+                sweeplark_core::log::error("game mode: a check failed unexpectedly; it will try again");
             }
-        })
-        .expect("game thread");
+        }
+    });
+    if let Err(e) = spawned {
+        sweeplark_core::log::error(&format!("game mode could not start: {e}"));
+    }
 }

@@ -74,6 +74,18 @@
     for (const c of readyOf(items)) selected[c.id] = on;
   }
 
+  // Quick selections. Deep = everything that has files except privacy data (history, cookies);
+  // the confirm step still lists anything risky, running or needing administrator.
+  function selectSafe() {
+    if (!report) return;
+    for (const c of report.cleaners) selected[c.id] = pickable(c) && c.status.kind === "ready" && c.risk === "safe";
+  }
+  function selectDeep() {
+    if (!report) return;
+    for (const c of report.cleaners) selected[c.id] = pickable(c) && c.category !== "privacy" && c.risk !== "expert";
+  }
+  const deepTotal = $derived(report ? report.cleaners.filter((c) => pickable(c) && c.category !== "privacy" && c.risk !== "expert").reduce((s, c) => s + c.bytes - c.flagged_bytes, 0) : 0);
+
   function start() {
     if (risky.length || flaggedChosen.length || runningChosen.length || adminChosen.length) confirm = true;
     else run(false);
@@ -166,6 +178,8 @@
     <div><strong class="num big">{bytes(total)}</strong> <span class="muted">{t(`selected · ${chosen.length} cleaners`, `chuna gaya · ${chosen.length} cleaners`)}</span></div>
     <span class="spacer"></span>
     <span class="muted small">{t(`Scanned in ${(report.duration_ms / 1000).toFixed(1)}s`, `Scan ${(report.duration_ms / 1000).toFixed(1)}s mein`)}</span>
+    <button class="btn small" onclick={selectSafe} disabled={cleaning}>{t("Safe only", "Sirf safe")}</button>
+    <button class="btn small" onclick={selectDeep} disabled={cleaning} title={t("Everything found except privacy data. You confirm anything risky before it runs.", "Privacy data ke alawa sab kuch. Risky cheezein chalne se pehle aap confirm karenge.")}>{t(`Deep: ${bytes(deepTotal)}`, `Deep: ${bytes(deepTotal)}`)}</button>
     <button class="btn primary" onclick={start} disabled={!chosen.length || cleaning}>
       {#if cleaning}<div class="spin" style="border-top-color:var(--on-primary)"></div>{:else}<Icon name="broom" size={18} />{/if}{t("Clean now", "Saaf karein")}
     </button>

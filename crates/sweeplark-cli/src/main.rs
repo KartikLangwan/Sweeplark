@@ -215,10 +215,16 @@ fn cmd_clean(app: &App, only: Option<Vec<String>>, privacy: bool, yes: bool) -> 
         .map(|c| c.id.clone())
         .collect();
     if ready.is_empty() {
-        if !app.json {
-            println!("Nothing to clean.");
+        if app.json {
+            // Scripts always get valid JSON, also when there was nothing to do.
+            return app.print_json(&cleaner::CleanReport::default());
         }
+        println!("Nothing to clean.");
         return Ok(());
+    }
+    // A script cannot answer a question: in JSON mode nothing is asked, and cleaning needs --yes.
+    if app.json && !yes {
+        bail!("--json cannot ask for confirmation: add --yes to clean the safe items");
     }
     let has_risky = report.cleaners.iter().any(|c| ready.contains(&c.id) && c.risk != Risk::Safe);
     let confirmed = if yes {
@@ -353,6 +359,9 @@ fn cmd_optimize(app: &App, yes: bool) -> Result<()> {
         }
         println!("Nothing to fix automatically.");
         return Ok(());
+    }
+    if app.json && !yes {
+        bail!("--json cannot ask for confirmation: add --yes to fix the safe items");
     }
     if !yes && !confirm("Fix the safe items now?") {
         println!("Nothing changed.");

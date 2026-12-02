@@ -5,7 +5,7 @@
   import { api } from "../lib/api";
   import { ago, bytes } from "../lib/format";
   import { go, saveSettings, t, toast, ui } from "../lib/state.svelte";
-  import type { AiStatus, AutoSettings, AutoStatus, CleanerInfo, Settings, Tier } from "../lib/types";
+  import type { AiStatus, AutoSettings, AutoStatus, CleanConditions, CleanLimits, CleanSchedule, CleanerInfo, Settings, Tier } from "../lib/types";
 
   let status = $state<AutoStatus | null>(null);
   let catalog = $state<CleanerInfo[]>([]);
@@ -23,6 +23,58 @@
     const h = m / 60;
     return Number.isInteger(h) ? t(`${h} ${h === 1 ? "hour" : "hours"}`, `${h} ghanta`) : t(`${m} minutes`, `${m} minute`);
   }
+
+
+  // Mirrors `clean_schedule::preset` in the core: a preset only fills the fields below.
+  const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+  const PRESETS: Record<string, { sched: CleanSchedule; cond: CleanConditions }> = {
+    light: { sched: { mode: "daily", every_hours: 24, time: "13:00", weekdays: ALL_DAYS }, cond: { only_idle_minutes: 3, skip_on_battery: false, skip_when_fullscreen: true, run_missed_on_start: true, disk_low_percent: 10 } },
+    balanced: { sched: { mode: "interval", every_hours: 6, time: "13:00", weekdays: ALL_DAYS }, cond: { only_idle_minutes: 3, skip_on_battery: false, skip_when_fullscreen: true, run_missed_on_start: true, disk_low_percent: 10 } },
+    deep: { sched: { mode: "interval", every_hours: 1, time: "13:00", weekdays: ALL_DAYS }, cond: { only_idle_minutes: 5, skip_on_battery: false, skip_when_fullscreen: true, run_missed_on_start: true, disk_low_percent: 15 } },
+  };
+  const PRESET_NAMES: Record<string, [string, string]> = { light: ["Light · daily", "Halka · roz"], balanced: ["Balanced · every 6 hours", "Balanced · har 6 ghante"], deep: ["Deep · every hour", "Deep · har ghante"] };
+  const HOURS = [1, 2, 3, 6, 12, 24, 48, 72, 168];
+  const DAYS: [string, string][] = [["Mon", "Som"], ["Tue", "Mangal"], ["Wed", "Budh"], ["Thu", "Guru"], ["Fri", "Shukra"], ["Sat", "Shani"], ["Sun", "Ravi"]];
+  const hours = $derived(a && !HOURS.includes(a.clean_schedule.every_hours) ? [...HOURS, a.clean_schedule.every_hours].sort((x, y) => x - y) : HOURS);
+  function hoursLabel(h: number): string {
+    if (h % 24 === 0) { const d = h / 24; return t(`${d} ${d === 1 ? "day" : "days"}`, `${d} din`); }
+    return t(`${h} ${h === 1 ? "hour" : "hours"}`, `${h} ghante`);
+  }
+  const activePreset = $derived.by(() => {
+    if (!a) return "";
+    for (const [name, p] of Object.entries(PRESETS)) {
+      if (p.sched.mode === a.clean_schedule.mode && p.sched.every_hours === a.clean_schedule.every_hours && JSON.stringify(p.cond) === JSON.stringify(a.clean_conditions)) return name;
+    }
+    return "";
+  });
+  function applyPreset(name: string) { const p = PRESETS[name]; set({ clean_schedule: { ...p.sched, time: a?.clean_schedule.time ?? p.sched.time }, clean_conditions: { ...p.cond } }); }
+  function setSched(patch: Partial<CleanSchedule>) { if (a) set({ clean_schedule: { ...a.clean_schedule, ...patch } }); }
+  function setCond(patch: Partial<CleanConditions>) { if (a) set({ clean_conditions: { ...a.clean_conditions, ...patch } }); }
+  function setLimits(patch: Partial<CleanLimits>) { if (a) set({ clean_limits: { ...a.clean_limits, ...patch } }); }
+  function num(e: Event, min: number, max: number): number {
+    const v = Math.round(Number((e.target as HTMLInputElement).value));
+    return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min;
+  }
+  function toggleDay(d: number) {
+    if (!a) return;
+    const on = a.clean_schedule.weekdays.includes(d);
+    const next = on ? a.clean_schedule.weekdays.filter((x) => x !== d) : [...a.clean_schedule.weekdays, d].sort();
+    if (next.length > 0) setSched({ weekdays: next }); // at least one day stays picked
+  }
+  function toggleExtra(id: string, on: boolean) {
+    if (!a) return;
+    set({ extra_cleaners: on ? [...a.extra_cleaners.filter((c) => c !== id), id] : a.extra_cleaners.filter((c) => c !== id) });
+  }
+  const safeList = $derived(catalog.filter((c) => c.risk === "safe"));
+  const askList = $derived(catalog.filter((c) => c.risk === "ask"));
+  const skipText = $derived.by(() => {
+    switch (status?.clean_skip) {
+      case "not_idle": return t("Waiting: the PC is in use.", "Intezaar: PC use mein hai.");
+      case "on_battery": return t("Waiting: running on battery.", "Intezaar: battery par chal raha hai.");
+      case "fullscreen": return t("Waiting: a fullscreen app is open.", "Intezaar: fullscreen app khuli hai.");
+      default: return "";
+    }
+  });
 
   async function refresh() {
     try { status = await api.autoStatus(); } catch { /* keeps the last values */ }
@@ -82,8 +134,8 @@
   </section>
 
   <section class="card sec" class:dim={!a.enabled}>
-    <div class="card-title"><Icon name="clock" /><h2>{t("How often", "Kitni baar")}</h2></div>
-    <div class="setting"><div><strong>{t("Check every", "Check karein har")}</strong><p class="muted small">{t("Each check looks at RAM and cleans the junk you picked below.", "Har check RAM dekhta hai aur neeche chuna kachra saaf karta hai.")}</p></div>
+    <div class="card-title"><Icon name="clock" /><h2>{t("RAM and CPU checks", "RAM aur CPU ke check")}</h2></div>
+    <div class="setting"><div><strong>{t("Check every", "Check karein har")}</strong><p class="muted small">{t("Each check looks at RAM (and CPU/GPU if you turned that on). Junk cleaning has its own schedule below.", "Har check RAM dekhta hai (aur CPU/GPU, agar chalu ho). Kachra saaf karne ka apna schedule neeche hai.")}</p></div>
       <select value={a.interval_minutes} onchange={(e) => set({ interval_minutes: Number((e.target as HTMLSelectElement).value) })} aria-label={t("Check every", "Check karein har")}>
         {#each intervals as m}<option value={m}>{every(m)}</option>{/each}
       </select></div>
@@ -102,18 +154,83 @@
   </section>
 
   <section class="card sec" class:dim={!a.enabled}>
-    <div class="card-title"><Icon name="broom" /><h2>{t("Clean junk", "Kachra saaf")}</h2></div>
-    <div class="setting"><div><strong>{t("Clean the safe junk below", "Neeche ka safe kachra saaf karein")}</strong><p class="muted small">{t("Only items marked Safe. Files that look like your own (documents, photos) are never removed.", "Sirf Safe items. Aapki apni jaisi files (documents, photos) kabhi nahi hatati.")}</p></div>
-      <Toggle controlled checked={a.clean_junk} onchange={(v) => set({ clean_junk: v })} label={t("Clean the safe junk below", "Neeche ka safe kachra saaf karein")} /></div>
+    <div class="card-title"><Icon name="broom" /><h2>{t("Auto-clean: when and what", "Auto-clean: kab aur kya")}</h2></div>
+    <div class="setting"><div><strong>{t("Clean junk automatically", "Kachra apne aap saaf karein")}</strong><p class="muted small">{t("Files that look like your own (documents, photos) are never removed, and browsing data is never touched.", "Aapki apni jaisi files (documents, photos) kabhi nahi hatati, aur browsing data ko haath nahi lagati.")}</p></div>
+      <Toggle controlled checked={a.clean_junk} onchange={(v) => set({ clean_junk: v })} label={t("Clean junk automatically", "Kachra apne aap saaf karein")} /></div>
     {#if a.clean_junk}
+      <div class="chips" role="group" aria-label={t("Presets", "Presets")}>
+        {#each Object.keys(PRESETS) as name}
+          <button class="chip" class:active={activePreset === name} onclick={() => applyPreset(name)}>{t(PRESET_NAMES[name][0], PRESET_NAMES[name][1])}</button>
+        {/each}
+        {#if !activePreset}<span class="muted small">{t("Custom", "Custom")}</span>{/if}
+      </div>
+      <div class="setting"><div><strong>{t("Clean", "Saaf karein")}</strong><p class="muted small">{t("Every few hours, once a day, or on the days you pick.", "Har kuch ghante, roz ek baar, ya aapke chune dinon par.")}</p></div>
+        <select value={a.clean_schedule.mode} onchange={(e) => setSched({ mode: (e.target as HTMLSelectElement).value as CleanSchedule["mode"] })} aria-label={t("Schedule", "Schedule")}>
+          <option value="interval">{t("Every few hours", "Har kuch ghante")}</option>
+          <option value="daily">{t("Every day at a time", "Roz ek samay par")}</option>
+          <option value="weekly">{t("On chosen days", "Chune hue dinon par")}</option>
+        </select></div>
+      {#if a.clean_schedule.mode === "interval"}
+        <div class="setting"><div><strong>{t("Every", "Har")}</strong></div>
+          <select value={a.clean_schedule.every_hours} onchange={(e) => setSched({ every_hours: Number((e.target as HTMLSelectElement).value) })} aria-label={t("Hours between cleans", "Safai ke beech ghante")}>
+            {#each hours as h}<option value={h}>{hoursLabel(h)}</option>{/each}
+          </select></div>
+      {:else}
+        <div class="setting"><div><strong>{t("At", "Samay")}</strong></div>
+          <input type="time" value={a.clean_schedule.time} onchange={(e) => { const v = (e.target as HTMLInputElement).value; if (v) setSched({ time: v }); }} aria-label={t("Time", "Samay")} /></div>
+      {/if}
+      {#if a.clean_schedule.mode === "weekly"}
+        <div class="setting"><div><strong>{t("On these days", "In dinon par")}</strong></div>
+          <div class="chips" role="group" aria-label={t("Days", "Din")}>
+            {#each DAYS as d, i}<button class="chip" class:active={a.clean_schedule.weekdays.includes(i)} aria-pressed={a.clean_schedule.weekdays.includes(i)} onclick={() => toggleDay(i)}>{t(d[0], d[1])}</button>{/each}
+          </div></div>
+      {/if}
+      <p class="muted small status-line">
+        {#if status?.last_clean_at}{t("Last clean", "Aakhri safai")}: {ago(status.last_clean_at)}.{:else}{t("Not cleaned yet.", "Abhi tak safai nahi hui.")}{/if}
+        {#if skipText} {skipText}{/if}
+      </p>
+
+      <div class="subhead">{t("Only when", "Sirf tab jab")}</div>
+      <div class="setting"><div><strong>{t("The PC has been idle", "PC kuch der se khaali hai")}</strong><p class="muted small">{a.clean_conditions.only_idle_minutes > 0 ? t(`Waits until nobody used the PC for ${a.clean_conditions.only_idle_minutes} min.`, `${a.clean_conditions.only_idle_minutes} min tak PC use na ho, tab tak ruka rehta hai.`) : t("Off: cleans even while you work.", "Band: aap kaam karte hue bhi saaf karega.")}</p></div>
+        <div class="row"><input type="number" class="small-num" min="0" max="240" value={a.clean_conditions.only_idle_minutes} onchange={(e) => setCond({ only_idle_minutes: num(e, 0, 240) })} aria-label={t("Idle minutes", "Idle minute")} /><span class="muted small">{t("min (0 = off)", "min (0 = band)")}</span></div></div>
+      <div class="setting"><div><strong>{t("Not on battery", "Battery par nahi")}</strong></div>
+        <Toggle controlled checked={a.clean_conditions.skip_on_battery} onchange={(v) => setCond({ skip_on_battery: v })} label={t("Not on battery", "Battery par nahi")} /></div>
+      <div class="setting"><div><strong>{t("Not during fullscreen apps", "Fullscreen app ke dauraan nahi")}</strong><p class="muted small">{t("Games, videos and presentations are left alone.", "Games, videos aur presentations ko disturb nahi karta.")}</p></div>
+        <Toggle controlled checked={a.clean_conditions.skip_when_fullscreen} onchange={(v) => setCond({ skip_when_fullscreen: v })} label={t("Not during fullscreen apps", "Fullscreen app ke dauraan nahi")} /></div>
+      <div class="setting"><div><strong>{t("Catch up if the PC was off", "PC band tha toh baad mein kar lein")}</strong></div>
+        <Toggle controlled checked={a.clean_conditions.run_missed_on_start} onchange={(v) => setCond({ run_missed_on_start: v })} label={t("Catch up if the PC was off", "PC band tha toh baad mein kar lein")} /></div>
+      <div class="setting"><div><strong>{t("Also when the system drive is nearly full", "System drive lagbhag full ho tab bhi")}</strong><p class="muted small">{a.clean_conditions.disk_low_percent > 0 ? t(`Cleans when less than ${a.clean_conditions.disk_low_percent}% is free (at most once an hour).`, `${a.clean_conditions.disk_low_percent}% se kam khaali ho toh saaf karta hai (ghante mein ek baar se zyada nahi).`) : t("Off.", "Band.")}</p></div>
+        <div class="row"><input type="number" class="small-num" min="0" max="50" value={a.clean_conditions.disk_low_percent} onchange={(e) => setCond({ disk_low_percent: num(e, 0, 50) })} aria-label={t("Free space percent", "Khaali jagah percent")} /><span class="muted small">% (0 = {t("off", "band")})</span></div></div>
+
+      <div class="subhead">{t("Limits", "Seema")}</div>
+      <div class="setting"><div><strong>{t("Preview only", "Sirf preview")}</strong><p class="muted small">{t("Looks and tells you what it found. Deletes nothing.", "Dekhta hai aur batata hai kya mila. Kuch delete nahi karta.")}</p></div>
+        <Toggle controlled checked={a.clean_limits.preview_only} onchange={(v) => setLimits({ preview_only: v })} label={t("Preview only", "Sirf preview")} /></div>
+      <div class="setting"><div><strong>{t("Most to clean per run", "Ek baar mein zyada se zyada")}</strong><p class="muted small">{t("Smallest items go first. 0 = no limit.", "Chhoti cheezein pehle. 0 = koi seema nahi.")}</p></div>
+        <div class="row"><input type="number" class="small-num" min="0" max="1000" value={a.clean_limits.max_gb_per_run} onchange={(e) => setLimits({ max_gb_per_run: num(e, 0, 1000) })} aria-label={t("GB per run", "GB ek baar mein")} /><span class="muted small">GB</span></div></div>
+      <div class="setting"><div><strong>{t("Only files older than", "Sirf itni purani files")}</strong><p class="muted small">{t("On top of each item's own minimum age. 0 = use the item's own.", "Har item ki apni minimum umar ke upar. 0 = item ki apni.")}</p></div>
+        <div class="row"><input type="number" class="small-num" min="0" max="8760" value={a.clean_limits.min_age_hours_floor} onchange={(e) => setLimits({ min_age_hours_floor: num(e, 0, 8760) })} aria-label={t("Hours", "Ghante")} /><span class="muted small">{t("hours", "ghante")}</span></div></div>
+
+      <div class="subhead">{t("What it may clean (safe)", "Kya saaf kar sakta hai (safe)")}</div>
       <div class="list" role="group" aria-label={t("Junk Auto may clean", "Auto kya saaf kar sakta hai")}>
-        {#each catalog as c}
+        {#each safeList as c}
           <label class="pick"><input type="checkbox" checked={a.cleaners.includes(c.id)} onchange={(e) => toggleCleaner(c.id, (e.target as HTMLInputElement).checked)} />
             <span><strong>{c.name}</strong><span class="muted small">{c.description}</span></span></label>
         {:else}
           <p class="muted small">{loadFailed ? t("Could not load the list.", "List load nahi hui.") : t("Loading…", "Load ho raha hai…")}</p>
         {/each}
       </div>
+      {#if askList.length > 0}
+        <details class="ask">
+          <summary>{t(`Ask-first items (${a.extra_cleaners.length} of ${askList.length} allowed)`, `Pehle-poochho items (${askList.length} mein se ${a.extra_cleaners.length} allowed)`)}</summary>
+          <p class="muted small">{t("These can slow the next start of an app or lose unsaved work. Tick one only if you accept that: it will then run without asking.", "Inse app agli baar dheere khul sakta hai ya bina save kiya kaam ja sakta hai. Sirf tab tick karein jab manzoor ho: phir yeh bina poochhe chalega.")}</p>
+          <div class="list">
+            {#each askList as c}
+              <label class="pick warnpick"><input type="checkbox" checked={a.extra_cleaners.includes(c.id)} onchange={(e) => toggleExtra(c.id, (e.target as HTMLInputElement).checked)} />
+                <span><strong>{c.name}</strong><span class="muted small">{c.description}</span>{#if c.note}<span class="small warn">{c.note}</span>{/if}{#if c.needs_admin}<span class="muted small">{t("Needs administrator.", "Admin chahiye.")}</span>{/if}</span></label>
+            {/each}
+          </div>
+        </details>
+      {/if}
     {/if}
   </section>
 
@@ -173,6 +290,7 @@
         <div><em>{t("Junk cleaned (total)", "Kachra saaf (kul)")}</em><b class="num">{bytes(status.total_junk_freed)}</b></div>
         <div><em>{t("Apps calmed (last check)", "Shaant apps (aakhri check)")}</em><b class="num">{status.last_eco_apps}</b></div>
       </div>
+      {#if status.last_preview_bytes > 0}<p class="muted small">{t(`Last preview: ${bytes(status.last_preview_bytes)} could be cleaned (nothing was deleted).`, `Aakhri preview: ${bytes(status.last_preview_bytes)} saaf ho sakta tha (kuch delete nahi hua).`)}</p>{/if}
       {#if status.last_error}<p class="small warn">{status.last_error}</p>{/if}
       <p class="muted small">{t("Each time Auto does something, it leaves a message in Messages. Cleanups are listed in History. Counts restart when the app restarts.", "Safai History mein dikhti hai, jahan ho sake wapas bhi ho sakti hai. App dobara chalne par ginti shuru se.")}</p>
     {:else}
@@ -202,4 +320,13 @@
   .stats em { font-style: normal; font-size: 12px; color: var(--slate); }
   .stats b { font-size: 17px; }
   .warn { color: var(--amber-text); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0 12px; }
+  .chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); cursor: pointer; font: inherit; }
+  .chip.active { border-color: var(--teal); background: var(--teal-soft); color: var(--teal-text); }
+  .subhead { margin: 16px 0 2px; font-weight: 600; font-size: 13px; color: var(--slate); text-transform: uppercase; letter-spacing: .04em; }
+  .small-num { width: 76px; }
+  .status-line { padding: 4px 0 10px; }
+  .ask { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .ask summary { cursor: pointer; font-weight: 600; }
+  .warnpick { border-color: var(--amber-text); }
 </style>

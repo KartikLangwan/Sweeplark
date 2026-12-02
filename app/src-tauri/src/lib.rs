@@ -129,6 +129,28 @@ impl AppState {
 /// The window is being created right now (a second click must not make a second one).
 static CREATING: AtomicBool = AtomicBool::new(false);
 
+/// Clears `CREATING` even if window creation panics (otherwise "Open" would do nothing).
+struct CreatingGuard;
+impl Drop for CreatingGuard {
+    fn drop(&mut self) {
+        CREATING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// A 1180x760 window is taller than a 150 % 1080p work area and would fill the screen.
+fn fit_to_screen(w: &tauri::WebviewWindow) {
+    let Ok(Some(m)) = w.current_monitor() else { return };
+    let scale = m.scale_factor();
+    let wa = m.size().to_logical::<f64>(scale);
+    let (max_w, max_h) = (wa.width * 0.88, wa.height * 0.85);
+    let Ok(cur) = w.inner_size() else { return };
+    let cur = cur.to_logical::<f64>(scale);
+    if cur.width > max_w || cur.height > max_h {
+        let _ = w.set_size(tauri::LogicalSize::new(cur.width.min(max_w), cur.height.min(max_h)));
+        let _ = w.center();
+    }
+}
+
 /// Show the window, creating it (and its WebView) if it was closed.
 ///
 /// Creating a WebView2 window directly inside an event handler (tray click, tray menu,
@@ -156,8 +178,8 @@ pub fn show_main(app: &AppHandle, page: Option<&str>) {
     let spawned = std::thread::Builder::new()
         .name("sweeplark-window".into())
         .spawn(move || {
+            let _guard = CreatingGuard;
             create_main(&app);
-            CREATING.store(false, Ordering::SeqCst);
         });
     if spawned.is_err() {
         CREATING.store(false, Ordering::SeqCst);
@@ -179,6 +201,9 @@ fn create_main(app: &AppHandle) {
     };
     match WebviewWindowBuilder::from_config(app, &cfg).and_then(|b| b.build()) {
         Ok(w) => {
+            let _ = w.unmaximize();
+            let _ = w.set_fullscreen(false);
+            fit_to_screen(&w);
             let _ = w.show();
             let _ = w.set_focus();
             // Also checked by the release smoke test.
@@ -227,18 +252,24 @@ pub fn settings_changed(app: &AppHandle) {
 
 /// The background agent: one tick a minute on its own thread.
 fn start_agent(app: AppHandle) {
-    std::thread::Builder::new()
-        .name("sweeplark-agent".into())
-        .spawn(move || {
-            // Let Windows finish logging in before the first sample.
-            std::thread::sleep(Duration::from_secs(20));
-            loop {
+    let spawned = std::thread::Builder::new().name("sweeplark-agent".into()).spawn(move || {
+        // Let Windows finish logging in before the first sample.
+        std::thread::sleep(Duration::from_secs(20));
+        loop {
+            // A bug in one tick must not end the daily reports and alerts for the rest of the session.
+            let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 host::run_tick(&app);
                 refresh_tray(&app);
-                std::thread::sleep(Duration::from_secs(60));
+            }));
+            if ok.is_err() {
+                sweeplark_core::log::error("agent: a background tick failed unexpectedly; it will try again");
             }
-        })
-        .expect("agent thread");
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    });
+    if let Err(e) = spawned {
+        sweeplark_core::log::error(&format!("agent could not start: {e}"));
+    }
 }
 
 /// Unload the chat model after it sat idle for the configured time.
@@ -304,6 +335,10 @@ pub fn run() {
                 .iter()
                 .find_map(|a| a.strip_prefix("--page="))
                 .filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase()));
+            // A sign-in start (autostart) while Sweeplark already runs must not open the window.
+            if args.iter().any(|a| a == "--background") && page.is_none() && app.tray_by_id("main").is_some() {
+                return;
+            }
             show_main(app, page)
         }))
         .plugin(tauri_plugin_notification::init())
@@ -333,8 +368,12 @@ pub fn run() {
             }
             refresh_tray(app.handle());
             commands::apply_autostart(app.handle());
-            if !background || app.tray_by_id("main").is_none() {
+            if !background {
                 show_main(app.handle(), None);
+            } else if app.tray_by_id("main").is_none() {
+                // Sign-in: the notification area may not be ready yet. Stay hidden and retry;
+                // only if there is still no tray after two minutes is the window shown.
+                tray::build_with_retry(app.handle().clone());
             }
             start_agent(app.handle().clone());
             start_ai_janitor(app.handle().clone());
@@ -357,6 +396,7 @@ pub fn run() {
             commands::undo,
             commands::optimize_plan,
             commands::optimize_apply,
+            commands::optimize_undo,
             commands::settings_get,
             commands::settings_set,
             commands::settings_export,

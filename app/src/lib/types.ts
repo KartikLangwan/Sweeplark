@@ -54,13 +54,24 @@ export interface Finding {
   id: string; severity: Severity; topics: string[]; title: string; detail: string; action: SuggestedAction | null;
 }
 
+export type OptimizeProfile = "balanced" | "max_performance" | "gaming" | "battery";
+export interface PlannedTweak {
+  id: string; name: string; description: string; risk: Risk; restart: "explorer" | "signout" | "reboot" | null; note: string | null;
+  needs_admin: boolean; blocked: string | null;
+}
+export interface PlannedStartup { id: string; name: string; note: string | null }
 export interface OptimizePlan {
   health: Health; scan: ScanReport; startup: StartupItem[]; findings: Finding[];
   auto_fix_ids: string[]; auto_fix_bytes: number; startup_suggestions: string[];
+  profile: OptimizeProfile; tweaks: PlannedTweak[]; startup_actions: PlannedStartup[];
 }
+export interface StepResult { kind: "tweak" | "startup" | "memory"; id: string; name: string; ok: boolean; detail: string | null }
 export interface OptimizeReport {
   clean: CleanReport; system_free_before: number | null; system_free_after: number | null; left_for_you: Finding[];
+  steps: StepResult[]; undoable_ids: number[]; restore_point: string | null;
 }
+export interface OptimizeChoice { clean: boolean; tweak_ids: string[]; startup_ids: string[]; trim_ram: boolean }
+export interface UndoBatch { undone: number; errors: string[] }
 
 export interface ChangeRecord {
   id: number; at: string; category: string; title: string; risk: Risk; status: string; bytes_freed: number;
@@ -138,13 +149,21 @@ export interface Settings {
 export interface AutoSettings {
   enabled: boolean; interval_minutes: number; ram_limit_percent: number; free_ram: boolean; clean_junk: boolean;
   cleaners: string[]; notify: boolean; eco_cpu: boolean; cpu_limit_percent: number; eco_gpu: boolean; gpu_limit_percent: number; purge_standby: boolean; use_ai: boolean; ai_tier: Tier | null;
+  clean_schedule: CleanSchedule; clean_conditions: CleanConditions; clean_limits: CleanLimits; extra_cleaners: string[];
 }
+export type ScheduleMode = "interval" | "daily" | "weekly";
+export interface CleanSchedule { mode: ScheduleMode; every_hours: number; time: string; weekdays: number[] }
+export interface CleanConditions {
+  only_idle_minutes: number; skip_on_battery: boolean; skip_when_fullscreen: boolean; run_missed_on_start: boolean; disk_low_percent: number;
+}
+export interface CleanLimits { max_gb_per_run: number; min_age_hours_floor: number; preview_only: boolean }
 export interface AutoStatus {
   last_at: string | null; last_ram_percent: number | null; last_ram_freed: number; last_junk_freed: number; last_eco_apps: number;
   total_ram_freed: number; total_junk_freed: number; runs: number; running: boolean; next_in_secs: number | null;
   last_error: string | null;
+  last_clean_at: string | null; clean_skip: "not_idle" | "on_battery" | "fullscreen" | null; last_preview_bytes: number;
 }
-export interface CleanerInfo { id: string; name: string; description: string }
+export interface CleanerInfo { id: string; name: string; description: string; risk: "safe" | "ask"; note: string | null; needs_admin: boolean }
 export interface AppInfo {
   name: string; tagline: string; tagline_hi: string; version: string; is_admin: boolean; os: string;
   developer: string; developer_title: string; developer_tagline: string; developer_url: string; repo: string; portable: boolean;

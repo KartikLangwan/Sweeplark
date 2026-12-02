@@ -14,6 +14,7 @@ use sweeplark_core::branding;
 use sweeplark_core::cleaner::{self, CleanReport, ScanContext, ScanOptions, ScanReport};
 use sweeplark_core::health::{self, HealthSnapshot};
 use sweeplark_core::ledger::{ChangeRecord, ChangeStatus, Ledger, LedgerSummary, NewChange};
+use sweeplark_core::boost::{self, BoostOptions};
 use sweeplark_core::optimize::{self, OptimizePlan, OptimizeReport};
 use sweeplark_core::platform::processes::ProcessList;
 use sweeplark_core::platform::registry::system_registry;
@@ -98,11 +99,13 @@ fn own_ledger(app: &AppHandle) -> CmdResult<Ledger> {
 }
 
 fn settings_of(app: &AppHandle) -> Settings {
+    // A panic elsewhere while the lock was held must not make every scan and clean silently
+    // run with default settings (the user's whitelist and choices would be ignored).
     app.state::<AppState>()
         .settings
         .lock()
-        .map(|s| s.clone())
-        .unwrap_or_default()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 #[derive(Serialize)]
@@ -307,34 +310,116 @@ pub async fn undo(app: AppHandle, id: i64) -> CmdResult<ChangeRecord> {
     .await
 }
 
+/// Scan and plan for a profile (Balanced when none is given). Nothing is changed.
 #[tauri::command]
-pub async fn optimize_plan(app: AppHandle) -> CmdResult<OptimizePlan> {
+pub async fn optimize_plan(app: AppHandle, profile: Option<optimize::Profile>) -> CmdResult<OptimizePlan> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let plan = optimize::plan(&state.rules, &settings_of(&app), system_registry().as_ref())
-            .map_err(err)?;
+        let settings = settings_of(&app);
+        let ledger = own_ledger(&app)?;
+        let plan = optimize::plan_profile(
+            &state.rules,
+            &settings,
+            system_registry().as_ref(),
+            &state.tweaks,
+            &ledger,
+            &crate::pc::ctx(&app),
+            profile.unwrap_or_default(),
+        )
+        .map_err(err)?;
         *state.last_plan.lock().map_err(err)? = Some(plan.clone());
         Ok(plan)
     })
     .await
 }
 
+/// Do what the user ticked on the plan screen: clean, tweaks, start-up, RAM. One restore
+/// point first; every change is recorded and the undoable ones come back as `undoable_ids`.
 #[tauri::command]
-pub async fn optimize_apply(app: AppHandle) -> CmdResult<OptimizeReport> {
+pub async fn optimize_apply(app: AppHandle, choice: Option<optimize::Choice>) -> CmdResult<OptimizeReport> {
     blocking(move || {
         let state = app.state::<AppState>();
         // Kept until it worked, so a failed attempt can simply be tried again.
-        let plan = state
-            .last_plan
-            .lock()
-            .map_err(err)?
-            .clone()
-            .ok_or("Run a scan first")?;
+        let plan = state.last_plan.lock().map_err(err)?.clone().ok_or("Run a scan first")?;
+        // No choice (older callers): the safe cleaning only, as before.
+        let choice = choice.unwrap_or(optimize::Choice { clean: true, ..Default::default() });
+        let settings = settings_of(&app);
         let ledger = own_ledger(&app)?;
-        let report =
-            optimize::apply(&plan, &state.rules, &settings_of(&app), &ledger).map_err(err)?;
+        let c = crate::pc::ctx(&app);
+        let reg = system_registry();
+
+        let any_admin = choice
+            .tweak_ids
+            .iter()
+            .filter_map(|id| state.tweaks.get(id))
+            .any(|t| t.needs_admin());
+        let restore_point = if choice.tweak_ids.is_empty() && choice.startup_ids.is_empty() {
+            None
+        } else {
+            crate::pc::restore_point_first(&app, any_admin)
+        };
+
+        let mut report = if choice.clean {
+            optimize::apply(&plan, &state.rules, &settings, &ledger).map_err(err)?
+        } else {
+            OptimizeReport {
+                clean: Default::default(),
+                system_free_before: None,
+                system_free_after: None,
+                left_for_you: Vec::new(),
+                steps: Vec::new(),
+                undoable_ids: Vec::new(),
+                restore_point: None,
+            }
+        };
+
+        let mut items = startup::list(reg.as_ref(), &StartupFolders::system(), &KnownApps::builtin().with_lang(settings.language))
+            .map_err(err)?;
+        if choice.startup_ids.iter().any(|id| id.starts_with("task:")) {
+            items.extend(startup::logon_tasks(&KnownApps::builtin().with_lang(settings.language)));
+        }
+        let (steps, undoable) =
+            optimize::apply_extras(&plan, &choice, &state.tweaks, &items, reg.as_ref(), &ledger, &c);
+        report.steps = steps;
+        report.undoable_ids = undoable;
+        report.restore_point = restore_point;
+
+        if choice.trim_ram
+            && let Ok(mut m) = state.boost_monitor.lock()
+        {
+            let opts = BoostOptions { trim_ram: true, ..Default::default() };
+            let r = boost::apply(&mut m, &opts, &settings.boost.never, None);
+            let freed = r.ram_before.saturating_sub(r.ram_after);
+            report.steps.push(optimize::StepResult {
+                kind: "memory".into(),
+                id: "trim_ram".into(),
+                name: "Free RAM".into(),
+                ok: true,
+                detail: Some(format!("{freed}")),
+            });
+        }
         *state.last_plan.lock().map_err(err)? = None;
         Ok(report)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct UndoBatch {
+    undone: usize,
+    errors: Vec<String>,
+}
+
+/// "Undo all of this": revert the tweaks and start-up changes of one Optimize run.
+#[tauri::command]
+pub async fn optimize_undo(app: AppHandle, ids: Vec<i64>) -> CmdResult<UndoBatch> {
+    blocking(move || {
+        let ledger = own_ledger(&app)?;
+        let (undone, errors) = optimize::undo_batch(&ids, system_registry().as_ref(), &ledger);
+        for e in &errors {
+            sweeplark_core::log::warn(&format!("undo: {e}"));
+        }
+        Ok(UndoBatch { undone, errors })
     })
     .await
 }
@@ -347,7 +432,10 @@ pub fn settings_get(state: State<'_, AppState>) -> CmdResult<Settings> {
 pub fn apply_autostart(app: &AppHandle) {
     let want = settings_of(app).agent.start_with_windows;
     let launcher = app.autolaunch();
-    if want {
+    if want && sweeplark_core::paths::AppPaths::is_portable() {
+        // A portable copy (maybe in Downloads) must not take over sign-in start from the
+        // installed one, or leave a dangling entry when it is deleted.
+    } else if want {
         // Always (re)write it: after an update or moving the exe the old path would be stale.
         let _ = launcher.enable();
     } else if launcher.is_enabled().unwrap_or(false) {
@@ -975,17 +1063,25 @@ pub async fn ai_apply(app: AppHandle, action: ai::actions::ProposedAction) -> Cm
     match action {
         A::Clean { cleaner_ids } => {
             let a2 = app.clone();
-            let ids = cleaner_ids.clone();
-            blocking(move || {
+            let wanted = cleaner_ids.clone();
+            // The request comes from the window: only cleaners that a fresh scan really offers
+            // (within the user's trust level, never browsing data) may run, whatever it asks for.
+            let cleaner_ids = blocking(move || {
                 let s = settings_of(&a2);
                 let ctx = ScanContext::system(&s);
                 let state = a2.state::<AppState>();
-                let report = cleaner::scan(&state.rules, &ctx, &ScanOptions::from_settings(&s));
-                if !ids.iter().any(|id| report.get(id).is_some()) {
+                let mut opts = ScanOptions::from_settings(&s);
+                opts.include_privacy = false;
+                let report = cleaner::scan(&state.rules, &ctx, &opts);
+                let allowed: Vec<String> = wanted
+                    .into_iter()
+                    .filter(|id| report.get(id).is_some_and(|c| !c.privacy && c.risk <= s.trust_level.max_risk()))
+                    .collect();
+                if allowed.is_empty() {
                     return Err("Nothing to clean any more".to_string());
                 }
                 *state.last_scan.lock().map_err(err)? = Some(report);
-                Ok(())
+                Ok(allowed)
             })
             .await?;
             let r = clean(app, cleaner_ids, true, Vec::new(), false).await?;
@@ -1376,9 +1472,14 @@ pub struct CleanerInfo {
     id: String,
     name: String,
     description: String,
+    /// "safe" or "ask": Auto runs Safe ones from its list and "ask" ones only if ticked one by one.
+    risk: &'static str,
+    note: Option<String>,
+    needs_admin: bool,
 }
 
-/// The safe cleaners Auto mode can be allowed to run (no privacy data, nothing risky).
+/// The cleaners Auto mode can be allowed to run: Safe ones, and "Ask first" ones that only run
+/// when the user ticks them one by one. Privacy data and Expert items are never offered.
 #[tauri::command]
 pub fn cleaner_catalog(app: AppHandle) -> Vec<CleanerInfo> {
     let state = app.state::<AppState>();
@@ -1386,13 +1487,16 @@ pub fn cleaner_catalog(app: AppHandle) -> Vec<CleanerInfo> {
     state
         .rules
         .for_os("windows")
-        .filter(|d| d.risk == Risk::Safe && !d.privacy)
+        .filter(|d| matches!(d.risk, Risk::Safe | Risk::Ask) && !d.privacy)
         .map(|d| CleanerInfo {
             id: d.id.clone(),
             name: lang.pick_opt(&d.name, d.name_hi.as_deref()).to_string(),
             description: lang
                 .pick_opt(&d.description, d.description_hi.as_deref())
                 .to_string(),
+            risk: if d.risk == Risk::Safe { "safe" } else { "ask" },
+            note: d.note.as_ref().map(|n| lang.pick_opt(n, d.note_hi.as_deref()).to_string()),
+            needs_admin: d.needs_admin,
         })
         .collect()
 }

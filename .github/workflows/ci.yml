@@ -56,6 +56,7 @@ jobs:
           $p = Start-Process $exe -ArgumentList "--background" -PassThru
           Start-Sleep -Seconds 10
           if ($p.HasExited) { throw "Sweeplark closed right after starting (exit code $($p.ExitCode))" }
+          if ((Test-Path $log) -and (Select-String -Path $log -Pattern "window opened" -Quiet)) { throw "A start with --background opened a window" }
           # The same path a user takes: the copy in the tray must open its window.
           Start-Process $exe | Out-Null
           $ok = $false

@@ -1,0 +1,54 @@
+# One-Click Optimize profiles. Each profile is a list of existing tweak ids (rules/tweaks/*.toml).
+# Rules for what may be listed here (checked by tests):
+#  - every id exists, none is "expert" risk, and none removes a feature the user may use
+#    (printing, Bluetooth, file sharing, remote desktop, biometrics, search indexing);
+#  - no GPU-driver tweaks: they write vendor driver keys and need the user's own choice.
+# "include_recommended" adds every tweak marked `recommended = true`.
+
+[[profile]]
+id = "balanced"
+include_recommended = true
+tweaks = []
+
+[[profile]]
+id = "max_performance"
+include_recommended = true
+tweaks = [
+  "perf.background_apps",
+  "perf.visual_effects",
+  "perf.fast_shutdown",
+  "perf.service_kill_timeout",
+  "perf.folder_discovery",
+  "perf.power_throttling",
+  "power.ultimate_plan",
+  "gaming.network_throttling",
+  "gaming.windowed_optimizations",
+  "services.edge_background",
+  "explorer.transparency_off",
+  "taskbar.animations_off",
+]
+
+[[profile]]
+id = "gaming"
+include_recommended = true
+tweaks = [
+  "perf.background_apps",
+  "perf.power_throttling",
+  "power.ultimate_plan",
+  "gaming.network_throttling",
+  "gaming.windowed_optimizations",
+  "gaming.fullscreen_optimizations",
+  "gaming.mouse_acceleration",
+  "services.edge_background",
+]
+
+[[profile]]
+id = "battery"
+include_recommended = true
+tweaks = [
+  "perf.background_apps",
+  "perf.visual_effects",
+  "explorer.transparency_off",
+  "taskbar.animations_off",
+  "services.edge_background",
+]
