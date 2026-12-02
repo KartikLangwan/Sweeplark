@@ -25,7 +25,7 @@ Fixed
 Changed
 - Junk cleaning in Auto now follows its own schedule instead of the RAM-check interval (default: every 6 hours, only when idle). The RAM/CPU check keeps its interval.
 
-## Unreleased
+Also in this release (shipped after 1.4.1)
 
 **More Auto, accurate security status.**
 - **Auto, more:** it can also calm background apps that keep the GPU busy (own limit), and empty Windows' standby memory when freeing RAM (administrator only). Everything is off until you choose it, and each action is recorded in Messages and History.
