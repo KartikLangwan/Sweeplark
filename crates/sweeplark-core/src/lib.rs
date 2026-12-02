@@ -12,6 +12,7 @@ pub mod apps;
 pub mod ai;
 pub mod branding;
 pub mod boost;
+pub mod clean_schedule;
 pub mod cleaner;
 pub mod error;
 pub mod health;

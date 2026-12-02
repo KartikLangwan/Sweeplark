@@ -1379,9 +1379,14 @@ pub struct CleanerInfo {
     id: String,
     name: String,
     description: String,
+    /// "safe" or "ask": Auto runs Safe ones from its list and "ask" ones only if ticked one by one.
+    risk: &'static str,
+    note: Option<String>,
+    needs_admin: bool,
 }
 
-/// The safe cleaners Auto mode can be allowed to run (no privacy data, nothing risky).
+/// The cleaners Auto mode can be allowed to run: Safe ones, and "Ask first" ones that only run
+/// when the user ticks them one by one. Privacy data and Expert items are never offered.
 #[tauri::command]
 pub fn cleaner_catalog(app: AppHandle) -> Vec<CleanerInfo> {
     let state = app.state::<AppState>();
@@ -1389,13 +1394,16 @@ pub fn cleaner_catalog(app: AppHandle) -> Vec<CleanerInfo> {
     state
         .rules
         .for_os("windows")
-        .filter(|d| d.risk == Risk::Safe && !d.privacy)
+        .filter(|d| matches!(d.risk, Risk::Safe | Risk::Ask) && !d.privacy)
         .map(|d| CleanerInfo {
             id: d.id.clone(),
             name: lang.pick_opt(&d.name, d.name_hi.as_deref()).to_string(),
             description: lang
                 .pick_opt(&d.description, d.description_hi.as_deref())
                 .to_string(),
+            risk: if d.risk == Risk::Safe { "safe" } else { "ask" },
+            note: d.note.as_ref().map(|n| lang.pick_opt(n, d.note_hi.as_deref()).to_string()),
+            needs_admin: d.needs_admin,
         })
         .collect()
 }

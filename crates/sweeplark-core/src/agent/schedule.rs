@@ -7,7 +7,13 @@ pub fn parse_hm(s: &str) -> Option<NaiveTime> {
 }
 
 fn at(date: chrono::NaiveDate, t: NaiveTime) -> Option<DateTime<Local>> {
-    Local.from_local_datetime(&date.and_time(t)).earliest()
+    let naive = date.and_time(t);
+    // A time inside the spring-forward gap does not exist: use the same moment an hour later
+    // instead of skipping that day's slot.
+    Local
+        .from_local_datetime(&naive)
+        .earliest()
+        .or_else(|| Local.from_local_datetime(&(naive + Duration::hours(1))).earliest())
 }
 
 /// Most recent daily slot at or before `now`.

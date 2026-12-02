@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::ai::catalog::Tier;
+use crate::clean_schedule::{CleanConditions, CleanLimits, CleanSchedule};
 use crate::{Lang, Result, TrustLevel};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +81,13 @@ pub struct AutoSettings {
     pub use_ai: bool,
     /// Which downloaded model Auto may load (`None` = the one chosen in AI settings).
     pub ai_tier: Option<Tier>,
+    /// When junk cleaning runs (separate from the RAM/CPU check above).
+    pub clean_schedule: CleanSchedule,
+    pub clean_conditions: CleanConditions,
+    pub clean_limits: CleanLimits,
+    /// "Ask first" cleaners the user ticked one by one to run unattended. Safe cleaners are in
+    /// `cleaners`; privacy cleaners can never be listed here.
+    pub extra_cleaners: Vec<String>,
 }
 
 /// Safe cleaners that Auto mode runs until the user picks others.
@@ -110,6 +118,10 @@ impl Default for AutoSettings {
             purge_standby: false,
             use_ai: false,
             ai_tier: None,
+            clean_schedule: CleanSchedule::default(),
+            clean_conditions: CleanConditions::default(),
+            clean_limits: CleanLimits::default(),
+            extra_cleaners: Vec::new(),
         }
     }
 }
@@ -443,6 +455,13 @@ impl Settings {
         self.auto.gpu_limit_percent = self.auto.gpu_limit_percent.clamp(50, 99);
         self.auto.cleaners.retain(|c| !c.trim().is_empty());
         self.auto.cleaners.dedup();
+        self.auto.extra_cleaners.iter_mut().for_each(|c| *c = c.trim().to_string());
+        self.auto.extra_cleaners.retain(|c| !c.is_empty());
+        self.auto.extra_cleaners.sort();
+        self.auto.extra_cleaners.dedup();
+        self.auto.clean_schedule = std::mem::take(&mut self.auto.clean_schedule).sanitized();
+        self.auto.clean_conditions = std::mem::take(&mut self.auto.clean_conditions).sanitized();
+        self.auto.clean_limits = std::mem::take(&mut self.auto.clean_limits).sanitized();
         self
     }
 
@@ -537,6 +556,17 @@ mod tests {
         assert_eq!(f.auto.cpu_limit_percent, 99);
         assert_eq!(f.auto.gpu_limit_percent, 50);
         assert_eq!(f.auto.cleaners, vec!["windows.temp.user".to_string()]);
+        // Old files get the new schedule defaults; wild schedule values are pulled back.
+        assert_eq!(s.auto.clean_schedule.every_hours, 6);
+        assert!(s.auto.extra_cleaners.is_empty() && !s.auto.clean_limits.preview_only);
+        let mut wild = Settings::default();
+        wild.auto.clean_schedule.every_hours = 0;
+        wild.auto.clean_conditions.disk_low_percent = 99;
+        wild.auto.extra_cleaners = vec![" office.file_cache ".into(), "".into(), "office.file_cache".into()];
+        let w = wild.sanitized();
+        assert_eq!(w.auto.clean_schedule.every_hours, 1);
+        assert_eq!(w.auto.clean_conditions.disk_low_percent, 50);
+        assert_eq!(w.auto.extra_cleaners, vec!["office.file_cache".to_string()]);
         let big = Settings { auto: AutoSettings { interval_minutes: 999_999, ..Default::default() }, ..Default::default() }.sanitized();
         assert_eq!(big.auto.interval_minutes, 1440);
     }
