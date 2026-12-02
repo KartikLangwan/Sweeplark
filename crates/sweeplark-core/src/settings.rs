@@ -326,8 +326,21 @@ impl Settings {
             }
             s
         };
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return defaults();
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => {
+                // A missing file is the first start. Any other read error (sharing violation,
+                // permissions) must not silently lose the user's whitelist: keep a copy aside.
+                if e.kind() != std::io::ErrorKind::NotFound && path.exists() {
+                    let backup = path.with_extension(format!(
+                        "unreadable-{}.json",
+                        chrono::Utc::now().format("%Y%m%d-%H%M%S")
+                    ));
+                    let _ = std::fs::copy(path, &backup);
+                    crate::log::warn(&format!("settings unreadable ({e}); copy kept at {}", backup.display()));
+                }
+                return defaults();
+            }
         };
         match serde_json::from_str::<Settings>(&text) {
             Ok(s) => s.sanitized(),
@@ -437,16 +450,25 @@ impl Settings {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let tmp = path.with_extension("json.tmp");
-        {
+        // Unique temp name: two writers (app, agent, CLI) must never share one tmp file.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = path.with_extension(format!("json.{}.{stamp}.tmp", std::process::id()));
+        let result = (|| -> Result<()> {
             use std::io::Write;
             let mut f = std::fs::File::create(&tmp)?;
             f.write_all(&serde_json::to_vec_pretty(self)?)?;
             // On disk before the rename, so a power cut can't leave an empty settings file.
             f.sync_all()?;
+            std::fs::rename(&tmp, path)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
         }
-        std::fs::rename(tmp, path)?;
-        Ok(())
+        result
     }
 }
 

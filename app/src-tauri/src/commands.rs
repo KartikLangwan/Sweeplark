@@ -347,7 +347,10 @@ pub fn settings_get(state: State<'_, AppState>) -> CmdResult<Settings> {
 pub fn apply_autostart(app: &AppHandle) {
     let want = settings_of(app).agent.start_with_windows;
     let launcher = app.autolaunch();
-    if want {
+    if want && sweeplark_core::paths::AppPaths::is_portable() {
+        // A portable copy (maybe in Downloads) must not take over sign-in start from the
+        // installed one, or leave a dangling entry when it is deleted.
+    } else if want {
         // Always (re)write it: after an update or moving the exe the old path would be stale.
         let _ = launcher.enable();
     } else if launcher.is_enabled().unwrap_or(false) {

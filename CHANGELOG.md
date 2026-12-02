@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.2
+
+**Sign-in start stays quiet, safer settings and updates.**
+- **Sign-in start:** when Windows starts Sweeplark at sign-in it stays in the tray. If the tray icon is not ready yet, the app keeps the window hidden and retries for two minutes instead of opening the window on screen.
+- **No more oversized window:** the window is shrunk to fit the screen when it is too big for a scaled display, so it no longer fills the screen by accident.
+- **Second start:** a sign-in start while Sweeplark is already running no longer pops the window open.
+- **Open works after a crash:** a failed window build can no longer leave "Open" silently doing nothing.
+- **Portable copy:** a portable copy no longer takes over the start-with-Windows entry from the installed copy.
+- **Settings are not lost:** a settings file that cannot be read (for example, locked by another program) is kept as a copy instead of being overwritten with defaults. Saves use a unique temp file, so two writers cannot corrupt each other's write.
+- **Updates:** version comparison handles pre-release tags correctly (1.5.0 is newer than 1.5.0-beta.2), accepts an upper-case "V" tag, and downloads only the installer named for that version.
+
 ## Unreleased
 
 **More Auto, accurate security status.**

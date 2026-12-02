@@ -38,16 +38,32 @@ struct Release {
     assets: Vec<Asset>,
 }
 
-fn parse(v: &str) -> Vec<u64> {
-    v.trim_start_matches(['v', 'V']).split(['.', '-']).take(3).map(|p| p.parse().unwrap_or(0)).collect()
+/// Version as numbers. Any pre-release suffix ("-beta.2") is kept as a flag, so
+/// "1.5.0-beta.2" is older than "1.5.0". Returns None for anything that is not digits and dots.
+fn parse(v: &str) -> Option<(Vec<u64>, bool)> {
+    let v = v.strip_prefix(['v', 'V']).unwrap_or(v);
+    let (core, pre) = match v.split_once('-') {
+        Some((c, _)) => (c, true),
+        None => (v, false),
+    };
+    let mut nums = Vec::new();
+    for p in core.split('.') {
+        nums.push(p.parse::<u64>().ok()?);
+    }
+    if nums.is_empty() || nums.len() > 4 {
+        return None;
+    }
+    nums.resize(4, 0);
+    Some((nums, pre))
 }
 
-/// `true` if `latest` is newer than `current` ("1.2" > "1.1.0").
+/// `true` if `latest` is newer than `current` ("1.2" > "1.1.0"; "1.5.0" > "1.5.0-beta.2").
+/// Unparseable versions are never newer, so a bad tag cannot trigger an update prompt.
 pub fn is_newer(latest: &str, current: &str) -> bool {
-    let (mut a, mut b) = (parse(latest), parse(current));
-    a.resize(3, 0);
-    b.resize(3, 0);
-    a > b
+    match (parse(latest), parse(current)) {
+        (Some((a, a_pre)), Some((b, b_pre))) => (a.as_slice(), !a_pre) > (b.as_slice(), !b_pre),
+        _ => false,
+    }
 }
 
 /// Latest published (non-draft, non-prerelease) release, if newer than `current`.
@@ -68,13 +84,15 @@ pub fn check(current: &str) -> Result<Option<UpdateInfo>> {
         return Ok(None);
     }
     // The version ends up in a file name: digits and dots only.
-    let clean = r.tag_name.trim_start_matches(['v', 'V']);
+    let clean = r.tag_name.strip_prefix(['v', 'V']).unwrap_or(&r.tag_name).to_string();
     if clean.is_empty() || !clean.chars().all(|c| c.is_ascii_digit() || c == '.') {
         return Ok(None);
     }
-    let setup = r.assets.iter().find(|a| a.name.to_lowercase().ends_with("setup.exe"));
+    // Exactly the installer this app builds, never another "*setup.exe" from the same release.
+    let want = format!("Sweeplark-{clean}-Setup.exe");
+    let setup = r.assets.iter().find(|a| a.name == want);
     Ok(Some(UpdateInfo {
-        version: r.tag_name.trim_start_matches('v').to_string(),
+        version: clean,
         notes: r.body.unwrap_or_default().chars().take(1500).collect(),
         published_at: r.published_at.unwrap_or_default(),
         page_url: r.html_url,
@@ -104,5 +122,11 @@ mod tests {
         assert!(!is_newer("v1.1.0", "1.1.0"));
         assert!(!is_newer("1.0.9", "1.1.0"));
         assert!(is_newer("2.0", "1.9.9"));
+        assert!(is_newer("1.4.10", "1.4.9"));
+        assert!(is_newer("V1.4.2", "1.4.1"));
+        assert!(is_newer("1.5.0", "1.5.0-beta.2"));
+        assert!(!is_newer("1.5.0-beta.3", "1.5.0"));
+        assert!(!is_newer("release-1.2", "1.1.0"));
+        assert!(!is_newer("1.x.2", "1.1.0"));
     }
 }
