@@ -3,7 +3,7 @@
 
 import type {
   AiStatus, AutoStatus, CleanerInfo, AppInfo, Approval, AssistantReply, ChatEvent, ChatTurn, CleanReport, ChangeRecord, Health, History,
-  Inbox, OptimizePlan, DuplicateReport, InstalledApp, AppUpdate, Leftover, UpdateInfo, TweakState, LiveStats, ProcessGroup, StorageReport, ToolId, PowerPlan, BoostPlan, BoostOptions, BoostReport, OptimizeReport, ScanReport, Settings, StartupItem, Tier, InstallProgress, Provider, ProposedAction,
+  Inbox, OptimizeChoice, OptimizePlan, OptimizeProfile, UndoBatch, DuplicateReport, InstalledApp, AppUpdate, Leftover, UpdateInfo, TweakState, LiveStats, ProcessGroup, StorageReport, ToolId, PowerPlan, BoostPlan, BoostOptions, BoostReport, OptimizeReport, ScanReport, Settings, StartupItem, Tier, InstallProgress, Provider, ProposedAction,
 } from "./types";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -36,8 +36,9 @@ export const api = {
   startupSet: (id: string, enabled: boolean) => call<number>("startup_set", { id, enabled }),
   history: (limit = 100) => call<History>("history", { limit }),
   undo: (id: number) => call<ChangeRecord>("undo", { id }),
-  optimizePlan: () => call<OptimizePlan>("optimize_plan"),
-  optimizeApply: () => call<OptimizeReport>("optimize_apply"),
+  optimizePlan: (profile: OptimizeProfile = "balanced") => call<OptimizePlan>("optimize_plan", { profile }),
+  optimizeApply: (choice: OptimizeChoice | null = null) => call<OptimizeReport>("optimize_apply", { choice }),
+  optimizeUndo: (ids: number[]) => call<UndoBatch>("optimize_undo", { ids }),
   settings: () => call<Settings>("settings_get"),
   saveSettings: (settings: Settings) => call<Settings>("settings_set", { settings }),
   inbox: () => call<Inbox>("inbox_list"),

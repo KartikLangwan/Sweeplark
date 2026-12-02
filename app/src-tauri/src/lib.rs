@@ -390,6 +390,7 @@ pub fn run() {
             commands::undo,
             commands::optimize_plan,
             commands::optimize_apply,
+            commands::optimize_undo,
             commands::settings_get,
             commands::settings_set,
             commands::settings_export,

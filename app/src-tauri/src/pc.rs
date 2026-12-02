@@ -34,7 +34,7 @@ pub(crate) fn ctx(app: &AppHandle) -> TweakContext {
 
 /// Before the first admin-level Optimizer change of this session, make a restore point
 /// (Settings can turn this off). Returns a note for the user when it could not be made.
-fn restore_point_first(app: &AppHandle, needs_admin: bool) -> Option<String> {
+pub(crate) fn restore_point_first(app: &AppHandle, needs_admin: bool) -> Option<String> {
     let state = app.state::<AppState>();
     let want = state.settings.lock().map(|s| s.restore_point_before_tweaks).unwrap_or(true);
     if !want || !needs_admin || !sweeplark_core::platform::system::is_admin() {

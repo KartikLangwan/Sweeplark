@@ -14,6 +14,7 @@ use sweeplark_core::branding;
 use sweeplark_core::cleaner::{self, CleanReport, ScanContext, ScanOptions, ScanReport};
 use sweeplark_core::health::{self, HealthSnapshot};
 use sweeplark_core::ledger::{ChangeRecord, ChangeStatus, Ledger, LedgerSummary, NewChange};
+use sweeplark_core::boost::{self, BoostOptions};
 use sweeplark_core::optimize::{self, OptimizePlan, OptimizeReport};
 use sweeplark_core::platform::processes::ProcessList;
 use sweeplark_core::platform::registry::system_registry;
@@ -307,34 +308,116 @@ pub async fn undo(app: AppHandle, id: i64) -> CmdResult<ChangeRecord> {
     .await
 }
 
+/// Scan and plan for a profile (Balanced when none is given). Nothing is changed.
 #[tauri::command]
-pub async fn optimize_plan(app: AppHandle) -> CmdResult<OptimizePlan> {
+pub async fn optimize_plan(app: AppHandle, profile: Option<optimize::Profile>) -> CmdResult<OptimizePlan> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let plan = optimize::plan(&state.rules, &settings_of(&app), system_registry().as_ref())
-            .map_err(err)?;
+        let settings = settings_of(&app);
+        let ledger = own_ledger(&app)?;
+        let plan = optimize::plan_profile(
+            &state.rules,
+            &settings,
+            system_registry().as_ref(),
+            &state.tweaks,
+            &ledger,
+            &crate::pc::ctx(&app),
+            profile.unwrap_or_default(),
+        )
+        .map_err(err)?;
         *state.last_plan.lock().map_err(err)? = Some(plan.clone());
         Ok(plan)
     })
     .await
 }
 
+/// Do what the user ticked on the plan screen: clean, tweaks, start-up, RAM. One restore
+/// point first; every change is recorded and the undoable ones come back as `undoable_ids`.
 #[tauri::command]
-pub async fn optimize_apply(app: AppHandle) -> CmdResult<OptimizeReport> {
+pub async fn optimize_apply(app: AppHandle, choice: Option<optimize::Choice>) -> CmdResult<OptimizeReport> {
     blocking(move || {
         let state = app.state::<AppState>();
         // Kept until it worked, so a failed attempt can simply be tried again.
-        let plan = state
-            .last_plan
-            .lock()
-            .map_err(err)?
-            .clone()
-            .ok_or("Run a scan first")?;
+        let plan = state.last_plan.lock().map_err(err)?.clone().ok_or("Run a scan first")?;
+        // No choice (older callers): the safe cleaning only, as before.
+        let choice = choice.unwrap_or(optimize::Choice { clean: true, ..Default::default() });
+        let settings = settings_of(&app);
         let ledger = own_ledger(&app)?;
-        let report =
-            optimize::apply(&plan, &state.rules, &settings_of(&app), &ledger).map_err(err)?;
+        let c = crate::pc::ctx(&app);
+        let reg = system_registry();
+
+        let any_admin = choice
+            .tweak_ids
+            .iter()
+            .filter_map(|id| state.tweaks.get(id))
+            .any(|t| t.needs_admin());
+        let restore_point = if choice.tweak_ids.is_empty() && choice.startup_ids.is_empty() {
+            None
+        } else {
+            crate::pc::restore_point_first(&app, any_admin)
+        };
+
+        let mut report = if choice.clean {
+            optimize::apply(&plan, &state.rules, &settings, &ledger).map_err(err)?
+        } else {
+            OptimizeReport {
+                clean: Default::default(),
+                system_free_before: None,
+                system_free_after: None,
+                left_for_you: Vec::new(),
+                steps: Vec::new(),
+                undoable_ids: Vec::new(),
+                restore_point: None,
+            }
+        };
+
+        let mut items = startup::list(reg.as_ref(), &StartupFolders::system(), &KnownApps::builtin().with_lang(settings.language))
+            .map_err(err)?;
+        if choice.startup_ids.iter().any(|id| id.starts_with("task:")) {
+            items.extend(startup::logon_tasks(&KnownApps::builtin().with_lang(settings.language)));
+        }
+        let (steps, undoable) =
+            optimize::apply_extras(&plan, &choice, &state.tweaks, &items, reg.as_ref(), &ledger, &c);
+        report.steps = steps;
+        report.undoable_ids = undoable;
+        report.restore_point = restore_point;
+
+        if choice.trim_ram
+            && let Ok(mut m) = state.boost_monitor.lock()
+        {
+            let opts = BoostOptions { trim_ram: true, ..Default::default() };
+            let r = boost::apply(&mut m, &opts, &settings.boost.never, None);
+            let freed = r.ram_before.saturating_sub(r.ram_after);
+            report.steps.push(optimize::StepResult {
+                kind: "memory".into(),
+                id: "trim_ram".into(),
+                name: "Free RAM".into(),
+                ok: true,
+                detail: Some(format!("{freed}")),
+            });
+        }
         *state.last_plan.lock().map_err(err)? = None;
         Ok(report)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct UndoBatch {
+    undone: usize,
+    errors: Vec<String>,
+}
+
+/// "Undo all of this": revert the tweaks and start-up changes of one Optimize run.
+#[tauri::command]
+pub async fn optimize_undo(app: AppHandle, ids: Vec<i64>) -> CmdResult<UndoBatch> {
+    blocking(move || {
+        let ledger = own_ledger(&app)?;
+        let (undone, errors) = optimize::undo_batch(&ids, system_registry().as_ref(), &ledger);
+        for e in &errors {
+            sweeplark_core::log::warn(&format!("undo: {e}"));
+        }
+        Ok(UndoBatch { undone, errors })
     })
     .await
 }

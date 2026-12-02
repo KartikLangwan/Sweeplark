@@ -54,13 +54,24 @@ export interface Finding {
   id: string; severity: Severity; topics: string[]; title: string; detail: string; action: SuggestedAction | null;
 }
 
+export type OptimizeProfile = "balanced" | "max_performance" | "gaming" | "battery";
+export interface PlannedTweak {
+  id: string; name: string; description: string; risk: Risk; restart: "explorer" | "signout" | "reboot" | null; note: string | null;
+  needs_admin: boolean; blocked: string | null;
+}
+export interface PlannedStartup { id: string; name: string; note: string | null }
 export interface OptimizePlan {
   health: Health; scan: ScanReport; startup: StartupItem[]; findings: Finding[];
   auto_fix_ids: string[]; auto_fix_bytes: number; startup_suggestions: string[];
+  profile: OptimizeProfile; tweaks: PlannedTweak[]; startup_actions: PlannedStartup[];
 }
+export interface StepResult { kind: "tweak" | "startup" | "memory"; id: string; name: string; ok: boolean; detail: string | null }
 export interface OptimizeReport {
   clean: CleanReport; system_free_before: number | null; system_free_after: number | null; left_for_you: Finding[];
+  steps: StepResult[]; undoable_ids: number[]; restore_point: string | null;
 }
+export interface OptimizeChoice { clean: boolean; tweak_ids: string[]; startup_ids: string[]; trim_ram: boolean }
+export interface UndoBatch { undone: number; errors: string[] }
 
 export interface ChangeRecord {
   id: number; at: string; category: string; title: string; risk: Risk; status: string; bytes_freed: number;
